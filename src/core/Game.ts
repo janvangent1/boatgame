@@ -117,6 +117,18 @@ export class Game {
     });
 
     this.ui.show('title');
+
+    // dev/debug hooks (also used by automated verification)
+    (window as unknown as Record<string, unknown>).__bootspel = {
+      teleport: (x: number, z: number, heading: number) =>
+        this.boat?.reset(new THREE.Vector3(x, this.waves.getHeight(x, z) + 0.5, z), heading),
+      state: () => ({
+        state: this.state,
+        score: this.score,
+        objective: this.objectives.current,
+        boat: this.boat ? { x: this.boat.position.x, y: this.boat.position.y, z: this.boat.position.z, speed: this.boat.speedKmh } : null,
+      }),
+    };
   }
 
   start() {

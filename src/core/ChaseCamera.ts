@@ -28,7 +28,8 @@ export class ChaseCamera {
     const heading = boat.heading();
     const dist = 14 + boat.speedKmh * 0.06;
     const height = 5.5 + this.pitchOffset + boat.speedKmh * 0.02;
-    const ang = heading + Math.PI + this.orbitYaw; // behind the boat
+    // -forward = (sin h, cos h): directly behind the boat
+    const ang = heading + this.orbitYaw;
     const bp = boat.model.position;
     this._desired.set(
       bp.x + Math.sin(ang) * dist,

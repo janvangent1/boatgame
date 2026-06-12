@@ -41,14 +41,15 @@ export class Input {
 
   private keys = new Set<string>();
   private prevButtons: boolean[] = [];
-  private prevKeys = new Set<string>();
+  /** taps collected by the event handler so a quick press is never lost between frames */
+  private justPressed = new Set<string>();
   private prevStickNav = { up: false, down: false, left: false, right: false };
-  private navRepeatTimer = 0;
   onConnectionChange: ((connected: boolean, name: string) => void) | null = null;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      if (!e.repeat) this.justPressed.add(e.code);
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -103,7 +104,7 @@ export class Input {
       this.prevButtons[i] = now;
       return now && !was;
     };
-    const keyEdge = (code: string) => this.keys.has(code) && !this.prevKeys.has(code);
+    const keyEdge = (code: string) => this.justPressed.has(code);
 
     // stick-as-dpad for menus (with hysteresis)
     const sy = pad ? (pad.axes[1] ?? 0) : 0;
@@ -127,6 +128,6 @@ export class Input {
     s.navLeft = btnEdge(14) || keyEdge('ArrowLeft') || keyEdge('KeyA') || stickEdge.left;
     s.navRight = btnEdge(15) || keyEdge('ArrowRight') || keyEdge('KeyD') || stickEdge.right;
 
-    this.prevKeys = new Set(this.keys);
+    this.justPressed.clear();
   }
 }
