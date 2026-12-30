@@ -65,14 +65,45 @@ export class TreasureSystem {
     return false;
   }
 
+  nearest(x: number, z: number): { x: number; z: number; dist: number } | null {
+    let best: Chest | null = null;
+    let bestD = Infinity;
+    for (const c of this.chests) {
+      if (c.collected) continue;
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best ? { x: best.x, z: best.z, dist: bestD } : null;
+  }
+
+  /** 0 = far, 1 = on top of the nearest chest. */
+  heat(x: number, z: number): number {
+    const n = this.nearest(x, z);
+    if (!n) return 0;
+    return Math.max(0, Math.min(1, 1 - n.dist / 280));
+  }
+
   miniDots(): { x: number; z: number; done: boolean; current: boolean }[] {
     return this.chests.map(c => ({ x: c.x, z: c.z, done: c.collected, current: false }));
   }
 
-  update(dt: number, waves: GerstnerWaves) {
+  miniDotsNear(x: number, z: number): { x: number; z: number; done: boolean; current: boolean }[] {
+    const n = this.nearest(x, z);
+    return this.chests.map(c => ({
+      x: c.x, z: c.z, done: c.collected,
+      current: !!n && !c.collected && c.x === n.x && c.z === n.z,
+    }));
+  }
+
+  update(dt: number, waves: GerstnerWaves, boatX = 0, boatZ = 0) {
+    const near = this.nearest(boatX, boatZ);
     for (const c of this.chests) {
       if (c.collected) continue;
       c.phase += dt;
+      const pulse = near && c.x === near.x && c.z === near.z
+        ? 1 + Math.max(0, 1 - near.dist / 90) * 0.55
+        : 1;
+      c.obj.scale.setScalar(pulse);
       c.obj.position.y = waves.getHeight(c.x, c.z) + 0.55 + Math.sin(c.phase * 1.3) * 0.2;
       c.obj.rotation.y += dt * 0.28;
     }

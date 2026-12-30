@@ -1,16 +1,19 @@
 /**
- * Unified input: Xbox-style gamepad (standard mapping) + keyboard fallback.
+ * Unified input: Xbox-style gamepad (standard mapping) + keyboard fallback + touch.
  *
  * Gamepad: RT throttle, LT brake/reverse, left stick steer, right stick camera,
- *          A confirm/horn, B back, Y reset boat, Start pause, D-pad menus.
+ *          A confirm/catch, B back, Y reset boat, Start pause, D-pad menus,
+ *          right-stick click cycles camera.
  * Keyboard: W/↑ throttle, S/↓ reverse, A/D/←/→ steer, Enter confirm, Esc pause,
- *           R reset, Q/E camera, H horn.
+ *           R reset, Q/E camera, H horn, C cycle camera, Space catch (in play).
  *
  * For split-screen local multiplayer, an Input's `source` restricts it to a
  * single device — 'keyboard' for player 1, 'gamepad' for player 2 — so they
  * never fight over the same keys/buttons/stick. Default 'auto' merges both,
  * which is what single-player (and all menus) use.
  */
+
+import { TouchControls, type TouchSample } from './TouchControls';
 
 export interface InputState {
   throttle: number;
@@ -27,6 +30,8 @@ export interface InputState {
   navRight: boolean;
   reset: boolean;
   horn: boolean;
+  cycleCam: boolean;
+  catchHeld: boolean;
   gamepadConnected: boolean;
 }
 
@@ -66,7 +71,7 @@ export class Input {
     throttle: 0, steer: 0, camX: 0, camY: 0,
     confirm: false, back: false, pause: false,
     navUp: false, navDown: false, navLeft: false, navRight: false,
-    reset: false, horn: false, gamepadConnected: false,
+    reset: false, horn: false, cycleCam: false, catchHeld: false, gamepadConnected: false,
   };
 
   onConnectionChange: ((connected: boolean, name: string) => void) | null = null;
@@ -74,6 +79,8 @@ export class Input {
   private kb = KeyboardState.get();
   private prevButtons: boolean[] = [];
   private prevStickNav = { up: false, down: false, left: false, right: false };
+  private touch: TouchControls | null = null;
+  private lastTouch: TouchSample | null = null;
 
   constructor(private source: InputSource = 'auto') {
     window.addEventListener('gamepadconnected', (e) => {
@@ -82,6 +89,10 @@ export class Input {
     window.addEventListener('gamepaddisconnected', () => {
       this.onConnectionChange?.(false, '');
     });
+  }
+
+  attachTouch(touch: TouchControls) {
+    this.touch = touch;
   }
 
   /** Reconfigure which device(s) this instance reads — used to move an existing instance between roles (e.g. player 1 toggling between solo 'auto' and split-screen 'keyboard') without leaking a fresh set of window listeners. */
@@ -109,6 +120,8 @@ export class Input {
     const pad = this.getPad();
     s.gamepadConnected = !!pad;
     const keys = this.useKeyboard() ? this.kb.keys : null;
+    const touch = this.source !== 'gamepad' ? this.touch?.read() ?? null : null;
+    this.lastTouch = touch;
 
     // ---------- analog ----------
     let throttle = 0, steer = 0, camX = 0, camY = 0;
@@ -128,6 +141,10 @@ export class Input {
       if (keys.has('KeyD') || keys.has('ArrowRight')) steer = 1;
       if (keys.has('KeyQ')) camX = -1;
       if (keys.has('KeyE')) camX = 1;
+    }
+    if (touch && (touch.steer !== 0 || touch.throttle !== 0)) {
+      if (touch.throttle !== 0) throttle = touch.throttle;
+      if (touch.steer !== 0) steer = touch.steer;
     }
     s.throttle = throttle;
     s.steer = steer;
@@ -158,9 +175,11 @@ export class Input {
 
     s.confirm = btnEdge(0) || keyEdge('Enter') || keyEdge('Space');
     s.back = btnEdge(1) || keyEdge('Backspace');
-    s.pause = btnEdge(9) || keyEdge('Escape');
+    s.pause = btnEdge(9) || keyEdge('Escape') || !!touch?.pause;
     s.reset = btnEdge(3) || keyEdge('KeyR');
-    s.horn = btnEdge(2) || keyEdge('KeyH');
+    s.horn = btnEdge(2) || keyEdge('KeyH') || !!touch?.horn;
+    s.cycleCam = btnEdge(11) || keyEdge('KeyC') || !!touch?.cycleCam;
+    s.catchHeld = !!(keys?.has('Space') || btn(0) || touch?.catchHeld);
     s.navUp = btnEdge(12) || keyEdge('ArrowUp') || keyEdge('KeyW') || stickEdge.up;
     s.navDown = btnEdge(13) || keyEdge('ArrowDown') || keyEdge('KeyS') || stickEdge.down;
     s.navLeft = btnEdge(14) || keyEdge('ArrowLeft') || keyEdge('KeyA') || stickEdge.left;
