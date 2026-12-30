@@ -120,12 +120,141 @@ export function buildTerrainMesh(segments = 280): THREE.Mesh {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.0 }),
-  );
+  const mesh = new THREE.Mesh(geo, makeTerrainMaterial());
   mesh.receiveShadow = true;
   return mesh;
+}
+
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function canvasTexture(draw: (ctx: CanvasRenderingContext2D, n: number, rand: () => number) => void, seed: number): THREE.CanvasTexture {
+  const n = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx, n, mulberry32(seed));
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeSandTexture(): THREE.CanvasTexture {
+  return canvasTexture((ctx, n, rand) => {
+    ctx.fillStyle = '#d8c08a';
+    ctx.fillRect(0, 0, n, n);
+    for (let i = 0; i < 9000; i++) {
+      const x = rand() * n, y = rand() * n;
+      const g = 170 + rand() * 70;
+      ctx.fillStyle = `rgba(${g + 20},${g},${g * 0.62},${0.18 + rand() * 0.35})`;
+      ctx.fillRect(x, y, 1 + rand() * 2, 1 + rand() * 2);
+    }
+    for (let i = 0; i < 40; i++) {
+      ctx.strokeStyle = `rgba(150,120,70,${0.08 + rand() * 0.1})`;
+      ctx.beginPath();
+      ctx.moveTo(rand() * n, rand() * n);
+      ctx.quadraticCurveTo(rand() * n, rand() * n, rand() * n, rand() * n);
+      ctx.stroke();
+    }
+  }, 11);
+}
+
+function makeGrassTexture(): THREE.CanvasTexture {
+  return canvasTexture((ctx, n, rand) => {
+    ctx.fillStyle = '#4e8a38';
+    ctx.fillRect(0, 0, n, n);
+    for (let i = 0; i < 7000; i++) {
+      const x = rand() * n, y = rand() * n;
+      ctx.strokeStyle = `rgba(${40 + rand() * 50},${90 + rand() * 80},${30 + rand() * 30},${0.35 + rand() * 0.4})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 3, y - 3 - rand() * 5);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = `rgba(${70 + rand() * 40},${110 + rand() * 50},${40},${0.2 + rand() * 0.25})`;
+      ctx.fillRect(rand() * n, rand() * n, 2, 2);
+    }
+  }, 29);
+}
+
+function makeRockTexture(): THREE.CanvasTexture {
+  return canvasTexture((ctx, n, rand) => {
+    ctx.fillStyle = '#7a7a72';
+    ctx.fillRect(0, 0, n, n);
+    for (let i = 0; i < 5000; i++) {
+      const v = 80 + rand() * 90;
+      ctx.fillStyle = `rgba(${v},${v - 4},${v - 10},${0.2 + rand() * 0.4})`;
+      ctx.fillRect(rand() * n, rand() * n, 1 + rand() * 3, 1 + rand() * 3);
+    }
+    ctx.strokeStyle = 'rgba(50,50,46,0.28)';
+    for (let i = 0; i < 28; i++) {
+      ctx.beginPath();
+      let x = rand() * n, y = rand() * n;
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) {
+        x += (rand() - 0.5) * 40;
+        y += (rand() - 0.5) * 40;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }, 47);
+}
+
+function makeTerrainMaterial(): THREE.MeshStandardMaterial {
+  const sand = makeSandTexture();
+  const grass = makeGrassTexture();
+  const rock = makeRockTexture();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+  mat.customProgramCacheKey = () => 'terrain-splat-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSand = { value: sand };
+    shader.uniforms.uGrass = { value: grass };
+    shader.uniforms.uRock = { value: rock };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vTerrWorld;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+vTerrWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uSand;
+uniform sampler2D uGrass;
+uniform sampler2D uRock;
+varying vec3 vTerrWorld;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float h = vTerrWorld.y;
+  vec2 tuv = vTerrWorld.xz * 0.085;
+  vec3 sandC = texture2D(uSand, tuv).rgb;
+  vec3 grassC = texture2D(uGrass, tuv * 1.15).rgb;
+  vec3 rockC = texture2D(uRock, tuv * 0.72).rgb;
+  float sandW = 1.0 - smoothstep(1.4, 3.4, h);
+  float rockW = smoothstep(9.0, 15.0, h);
+  float grassW = clamp(1.0 - sandW - rockW, 0.0, 1.0);
+  vec3 tex = sandC * sandW + grassC * grassW + rockC * rockW;
+  vec3 tint = vec3(1.0);
+  #ifdef USE_COLOR
+    tint = vColor.rgb;
+  #endif
+  diffuseColor.rgb = mix(tex, tex * tint * 1.35, 0.62);
+}`);
+  };
+  return mat;
 }
 
 export function buildTerrainCollider(world: RAPIER.World, segments = 200) {

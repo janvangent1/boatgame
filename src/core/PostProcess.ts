@@ -5,45 +5,61 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { presetFor } from '../render/quality';
 
 export class PostProcess {
   private composer: EffectComposer;
   private fxaa: ShaderPass;
   private bloom: UnrealBloomPass;
+  private renderer: THREE.WebGLRenderer;
+  private width: number;
+  private height: number;
 
   constructor(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.Camera,
   ) {
+    this.renderer = renderer;
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
 
-    // Bloom: makes sharp GGX sun glints and foam crests glow
+    // Threshold sits above the sky's linear brightness so the dome does not bloom white.
     this.bloom = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.38,  // strength
-      0.50,  // radius
-      0.92,  // threshold — only the very brightest specular peaks
+      new THREE.Vector2(this.width, this.height),
+      0.22,
+      0.42,
+      1.45,
     );
     this.composer.addPass(this.bloom);
 
-    // FXAA — removes jaggies without a full MSAA pass
     this.fxaa = new ShaderPass(FXAAShader);
-    this.fxaa.uniforms['resolution'].value.set(
-      1 / window.innerWidth,
-      1 / window.innerHeight,
-    );
+    this.fxaa.uniforms['resolution'].value.set(1 / this.width, 1 / this.height);
     this.composer.addPass(this.fxaa);
 
-    // OutputPass handles final tone-mapping + sRGB conversion
     this.composer.addPass(new OutputPass());
   }
 
+  setQuality(level: number) {
+    const q = presetFor(level);
+    this.bloom.enabled = q.bloom;
+    this.bloom.strength = q.bloomStrength;
+    this.fxaa.enabled = q.fxaa;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.resize(this.width, this.height);
+  }
+
   resize(w: number, h: number) {
+    this.width = w;
+    this.height = h;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
-    this.fxaa.uniforms['resolution'].value.set(1 / w, 1 / h);
-    this.bloom.resolution.set(w, h);
+    const pr = this.renderer.getPixelRatio();
+    this.fxaa.uniforms['resolution'].value.set(1 / (w * pr), 1 / (h * pr));
+    this.bloom.resolution.set(w * pr, h * pr);
   }
 
   render() {
