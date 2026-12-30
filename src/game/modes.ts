@@ -19,6 +19,10 @@ export interface GameMode {
   /** par time in seconds (before difficulty scaling) */
   parTime: number;
   objectives: ObjectiveDef[];
+  /** hard timer in seconds — the round ends here regardless of objectives (e.g. Fishing Derby) */
+  durationSec?: number;
+  /** restricts the boat-select screen to a single boat id and skips it (e.g. Fishing Derby) */
+  fixedBoatId?: string;
 }
 
 /** boat spawn next to the coast dock, facing the open sea (south) */
@@ -110,5 +114,39 @@ export const MODES: GameMode[] = [
     description: 'Race around the islands and up the river to the finish dock.',
     parTime: 340,
     objectives: checkpointRace(),
+  },
+  {
+    id: 'powerrace',
+    name: 'Power Race',
+    emoji: '⚡',
+    description: 'Race the full course — grab glowing crates for boosts, shields and surprises!',
+    parTime: 340,
+    objectives: checkpointRace(),
+  },
+  {
+    id: 'treasurehunt',
+    name: 'Treasure Hunt',
+    emoji: '💰',
+    description: 'Find 12 golden chests hidden across the sea and up the river. Fastest wins!',
+    parTime: 360,
+    objectives: [],
+  },
+  {
+    id: 'fishing',
+    name: 'Fishing Derby',
+    emoji: '🎣',
+    description: 'Fishing Trawler only — catch as many fish as you can before time\'s up. 2 AI boats want them too!',
+    parTime: 0,
+    objectives: [],
+    durationSec: 180,
+    fixedBoatId: 'fishingboat',
+  },
+  {
+    id: 'buoyrace',
+    name: 'Buoy Race',
+    emoji: '🏎️',
+    description: 'Race an AI boat through the buoy slalom — first to the finish wins!',
+    parTime: 130,
+    objectives: slalom(),
   },
 ];

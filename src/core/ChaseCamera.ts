@@ -4,6 +4,8 @@ import { Boat } from '../boats/Boat';
 /** Smooth chase camera with right-stick orbit that springs back. */
 export class ChaseCamera {
   camera: THREE.PerspectiveCamera;
+  /** Set to boatSpec.cameraScale before each run */
+  scale = 1.0;
   private orbitYaw = 0;
   private pitchOffset = 0;
   private pos = new THREE.Vector3(0, 8, 20);
@@ -26,8 +28,8 @@ export class ChaseCamera {
     this.pitchOffset = THREE.MathUtils.clamp(this.pitchOffset, -4, 7);
 
     const heading = boat.heading();
-    const dist = 14 + boat.speedKmh * 0.06;
-    const height = 5.5 + this.pitchOffset + boat.speedKmh * 0.02;
+    const dist   = (14 + boat.speedKmh * 0.06) * this.scale;
+    const height = (5.5 + this.pitchOffset + boat.speedKmh * 0.02) * this.scale;
     // -forward = (sin h, cos h): directly behind the boat
     const ang = heading + this.orbitYaw;
     const bp = boat.model.position;
@@ -43,7 +45,7 @@ export class ChaseCamera {
     if (this.pos.y < 1.6) this.pos.y = 1.6;
 
     this._target.copy(bp);
-    this._target.y += 1.5;
+    this._target.y += 1.5 * this.scale;
     this.look.lerp(this._target, 1 - Math.exp(-dt * 8));
 
     this.camera.position.copy(this.pos);

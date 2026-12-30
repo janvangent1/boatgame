@@ -88,31 +88,42 @@ export function terrainHeight(x: number, z: number): number {
   return h;
 }
 
-const SAND = new THREE.Color(0xe7d8a7);
-const GRASS = new THREE.Color(0x5d9c4e);
-const ROCK = new THREE.Color(0x8d8d85);
-const SEABED = new THREE.Color(0x8a7f5c);
+const WET_SAND   = new THREE.Color(0xc4a86a);
+const DRY_SAND   = new THREE.Color(0xe8d4a0);
+const LOW_GRASS  = new THREE.Color(0x4caf50);
+const MID_GRASS  = new THREE.Color(0x558b2f);
+const ROCK       = new THREE.Color(0x7e7e74);
+const DARK_ROCK  = new THREE.Color(0x5a5a52);
+const SEABED     = new THREE.Color(0x6e6240);
+
+const { clamp } = THREE.MathUtils;
 
 export function buildTerrainMesh(segments = 280): THREE.Mesh {
   const size = WORLD_HALF * 2;
-  const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+  const geo  = new THREE.PlaneGeometry(size, size, segments, segments);
   geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const pos    = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const h = terrainHeight(x, z);
     pos.setY(i, h);
-    if (h < -0.4) c.copy(SEABED);
-    else if (h < 1.2) c.copy(SAND);
-    else if (h < 9) c.copy(GRASS).lerp(SAND, Math.max(0, 1 - (h - 1.2) / 2.5));
-    else c.copy(ROCK).lerp(GRASS, Math.max(0, 1 - (h - 9) / 5));
+    if      (h < -1.0) c.copy(SEABED);
+    else if (h <  0.4) c.copy(SEABED).lerp(WET_SAND,  clamp((h + 1.0) / 1.4, 0, 1));
+    else if (h <  1.8) c.copy(WET_SAND).lerp(DRY_SAND,  clamp((h - 0.4) / 1.4, 0, 1));
+    else if (h <  4.0) c.copy(DRY_SAND).lerp(LOW_GRASS,  clamp((h - 1.8) / 2.2, 0, 1));
+    else if (h < 10.0) c.copy(LOW_GRASS).lerp(MID_GRASS,  clamp((h - 4.0) / 6.0, 0, 1));
+    else if (h < 16.0) c.copy(MID_GRASS).lerp(ROCK,       clamp((h - 10.0) / 6.0, 0, 1));
+    else               c.copy(ROCK).lerp(DARK_ROCK,         clamp((h - 16.0) / 6.0, 0, 1));
     colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.0 }),
+  );
   mesh.receiveShadow = true;
   return mesh;
 }

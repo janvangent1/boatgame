@@ -1,4 +1,4 @@
-﻿import { chromium } from 'playwright';
+﻿+import { chromium } from 'playwright';
 import { mkdirSync } from 'fs';
 
 const OUT = 'verify-out';

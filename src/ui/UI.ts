@@ -6,7 +6,7 @@ import { InputState } from '../input/Input';
 import { terrainHeight, WORLD_HALF } from '../world/Terrain';
 
 export type ScreenName =
-  | 'title' | 'mode' | 'difficulty' | 'boat' | 'howto'
+  | 'title' | 'mode' | 'players' | 'difficulty' | 'boat' | 'howto'
   | 'leaderboard' | 'hud' | 'pause' | 'results' | 'none';
 
 interface MenuItem {
@@ -24,6 +24,13 @@ class Menu {
     this.items.push({ el, action });
   }
 
+  /** Show/hide one item without disturbing indices — hidden items are skipped by move() and mouse hover. */
+  setVisible(action: string, visible: boolean) {
+    const it = this.items.find((i) => i.action === action);
+    it?.el.classList.toggle('menu-item-hidden', !visible);
+    if (it && !visible && this.items[this.index] === it) this.move(1);
+  }
+
   select(i: number) {
     if (i < 0 || i >= this.items.length) return;
     this.index = i;
@@ -31,7 +38,10 @@ class Menu {
   }
 
   move(delta: number) {
-    this.select((this.index + delta + this.items.length) % this.items.length);
+    for (let n = 0, i = this.index; n < this.items.length; n++) {
+      i = (i + delta + this.items.length) % this.items.length;
+      if (!this.items[i].el.classList.contains('menu-item-hidden')) { this.select(i); return; }
+    }
   }
 
   get current() {
@@ -45,6 +55,8 @@ export class UI {
   leaderboard = new LocalLeaderboard();
   onAction: ((screen: ScreenName, action: string, data?: unknown) => void) | null = null;
   onSound: ((s: 'click' | 'select' | 'back') => void) | null = null;
+  /** Called when the player submits a new topscore — use to save a ghost recording */
+  onScoreSubmitted: ((modeId: string, diffId: string) => void) | null = null;
 
   private screens = new Map<ScreenName, HTMLElement>();
   private menus = new Map<ScreenName, Menu>();
@@ -56,8 +68,12 @@ export class UI {
   private hudScore!: HTMLElement;
   private hudObjective!: HTMLElement;
   private hudMessage!: HTMLElement;
+  private hudPowerup!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
+  private minimapCanvas2!: HTMLCanvasElement;
   private minimapBg: HTMLCanvasElement | null = null;
+  private hudSplitRank1!: HTMLElement;
+  private hudSplitRank2!: HTMLElement;
   private messageTimer = 0;
 
   // results / name entry
@@ -73,6 +89,10 @@ export class UI {
     this.buildListScreen('mode', 'Choose a Game', MODES.map((m) => ({
       action: m.id, label: `${m.emoji} ${m.name}`, desc: m.description,
     })), true);
+    this.buildListScreen('players', 'How Many Racers?', [
+      { action: '1p', label: '🧍 1 Player', desc: 'Race the AI fleet solo.' },
+      { action: '2p', label: '🧍🧍 2 Players — Split Screen', desc: 'Player 1: keyboard · Player 2: gamepad, on this PC.' },
+    ], true);
     this.buildListScreen('difficulty', 'Choose Difficulty', DIFFICULTIES.map((d) => ({
       action: d.id, label: `${d.emoji} ${d.name}`, desc: d.description,
     })), true);
@@ -149,11 +169,14 @@ export class UI {
     this.menus.set(name, menu);
   }
 
+  private boatHeaderEl!: HTMLElement;
+
   private buildBoatSelect() {
     const el = this.makeScreen('boat');
     const h = document.createElement('h2');
     h.textContent = 'Choose Your Boat';
     el.appendChild(h);
+    this.boatHeaderEl = h;
     const cards = document.createElement('div');
     cards.className = 'cards';
     const menu = new Menu();
@@ -219,23 +242,64 @@ export class UI {
     this.menus.set('leaderboard', new Menu());
   }
 
+  private hudSpeed2!: HTMLElement;
+
   private buildHud() {
     const el = this.makeScreen('hud');
     el.id = 'hud';
     el.innerHTML = `
       <div class="hud-box" id="hud-speed">0<small> km/h</small></div>
+      <div class="hud-box" id="hud-speed2">0<small> km/h</small></div>
       <div class="hud-box" id="hud-timer">0:00</div>
       <div class="hud-box" id="hud-score">0</div>
       <div class="hud-box" id="hud-objective"></div>
+      <div id="hud-powerup" class="hud-box" style="display:none;right:20px;bottom:80px;min-width:170px;text-align:center;padding:10px 16px;"></div>
+      <div id="hud-split-labels">
+        <div class="hud-split-label" id="hud-split-p1">
+          <div>🧑 Keyboard</div>
+          <div class="hud-split-rank" id="hud-split-rank1"></div>
+        </div>
+        <div class="hud-split-label" id="hud-split-p2">
+          <div>🎮 Gamepad</div>
+          <div class="hud-split-rank" id="hud-split-rank2"></div>
+        </div>
+      </div>
+      <div id="hud-divider"></div>
       <div id="hud-message"></div>
       <canvas id="minimap" width="170" height="170"></canvas>
+      <canvas id="minimap2" width="170" height="170"></canvas>
     `;
     this.hudSpeed = el.querySelector('#hud-speed')!;
+    this.hudSpeed2 = el.querySelector('#hud-speed2')!;
     this.hudTimer = el.querySelector('#hud-timer')!;
     this.hudScore = el.querySelector('#hud-score')!;
     this.hudObjective = el.querySelector('#hud-objective')!;
+    this.hudPowerup = el.querySelector('#hud-powerup')!;
     this.hudMessage = el.querySelector('#hud-message')!;
     this.minimapCanvas = el.querySelector('#minimap')!;
+    this.minimapCanvas2 = el.querySelector('#minimap2')!;
+    this.hudSplitRank1 = el.querySelector('#hud-split-rank1')!;
+    this.hudSplitRank2 = el.querySelector('#hud-split-rank2')!;
+  }
+
+  /** Toggle the 2-player split-screen HUD layout — two speedos + one minimap + one live rank per player, no shared score/objective text. */
+  setSplitMode(active: boolean) {
+    this.screens.get('hud')!.classList.toggle('split', active);
+  }
+
+  /** Mirror the split HUD (speedos, labels, minimaps) across the divider — player 1 (keyboard) renders on the right instead of the left. */
+  setSplitSwapped(swapped: boolean) {
+    this.screens.get('hud')!.classList.toggle('swapped', swapped);
+  }
+
+  /** Live race standing text (e.g. "🥈2nd/8 · 150 pts") for each split-screen player. */
+  updateSplitStanding(p1Text: string, p2Text: string) {
+    this.hudSplitRank1.textContent = p1Text;
+    this.hudSplitRank2.textContent = p2Text;
+  }
+
+  updateHud2(speedKmh: number) {
+    this.hudSpeed2.innerHTML = `${Math.round(speedKmh)}<small> km/h</small>`;
   }
 
   private buildPause() {
@@ -244,7 +308,7 @@ export class UI {
     panel.className = 'panel';
     panel.innerHTML = '<h2>⏸ Paused</h2>';
     const menu = new Menu();
-    for (const [action, label] of [['resume', '▶ Continue'], ['restart', '🔄 Restart'], ['quit', '🏠 Main Menu']]) {
+    for (const [action, label] of [['resume', '▶ Continue'], ['swap', '🔀 Swap Sides'], ['restart', '🔄 Restart'], ['quit', '🏠 Main Menu']]) {
       const item = document.createElement('div');
       item.className = 'menu-item';
       item.textContent = label;
@@ -254,7 +318,13 @@ export class UI {
     }
     el.appendChild(panel);
     menu.select(0);
+    menu.setVisible('swap', false); // only meaningful in split-screen — Game shows/hides it per playerCount before each pause
     this.menus.set('pause', menu);
+  }
+
+  /** Only split-screen races can swap sides — call before showing the pause screen. */
+  setPauseSwapVisible(visible: boolean) {
+    this.menus.get('pause')!.setVisible('swap', visible);
   }
 
   private buildResults() {
@@ -287,6 +357,11 @@ export class UI {
     }
     menu.select(0);
     this.menus.set('results', menu);
+  }
+
+  /** Update the boat-select screen's title, e.g. to distinguish Player 1's pick from Player 2's. */
+  setBoatHeader(text: string) {
+    this.boatHeaderEl.textContent = text;
   }
 
   // ---------------------------------------------------------------- behavior
@@ -359,11 +434,51 @@ export class UI {
     this.messageTimer = seconds;
   }
 
+  showPowerup(effect: { kind: string; timeLeft: number; totalTime: number } | null) {
+    const el = this.hudPowerup;
+    if (!effect || effect.totalTime <= 0) { el.style.display = 'none'; return; }
+    const labels: Record<string, string> = {
+      boost: '⚡ BOOST', superboost: '🚀 SUPER BOOST', shield: '🛡 SHIELD',
+      calm: '🌊 CALM SEA', anchor: '⚓ ANCHOR',
+    };
+    const colors: Record<string, string> = {
+      boost: '#ff6600', superboost: '#ffcc00', shield: '#2196f3',
+      calm: '#4caf50', anchor: '#78909c',
+    };
+    const label = labels[effect.kind] ?? effect.kind.toUpperCase();
+    const color = colors[effect.kind] ?? '#fff';
+    const pct = Math.max(0, effect.timeLeft / effect.totalTime) * 100;
+    el.style.display = 'block';
+    el.innerHTML = `
+      <div style="font-weight:800;font-size:15px;color:${color};margin-bottom:5px">${label}</div>
+      <div style="background:rgba(255,255,255,.18);border-radius:5px;height:7px;overflow:hidden">
+        <div style="width:${pct}%;height:100%;background:${color};border-radius:5px;transition:width .12s"></div>
+      </div>`;
+  }
+
   drawMinimap(
     boatX: number, boatZ: number, boatHeading: number,
-    objectives: { x: number; z: number; done: boolean; current: boolean }[]
+    objectives: { x: number; z: number; done: boolean; current: boolean }[],
+    aiMarkers: { x: number; z: number }[] = [],
   ) {
-    const c = this.minimapCanvas;
+    this.drawMinimapInto(this.minimapCanvas, boatX, boatZ, boatHeading, objectives, aiMarkers);
+  }
+
+  /** Split-screen player 2's own minimap — same rendering, own canvas and course progress. */
+  drawMinimap2(
+    boatX: number, boatZ: number, boatHeading: number,
+    objectives: { x: number; z: number; done: boolean; current: boolean }[],
+    aiMarkers: { x: number; z: number }[] = [],
+  ) {
+    this.drawMinimapInto(this.minimapCanvas2, boatX, boatZ, boatHeading, objectives, aiMarkers);
+  }
+
+  private drawMinimapInto(
+    c: HTMLCanvasElement,
+    boatX: number, boatZ: number, boatHeading: number,
+    objectives: { x: number; z: number; done: boolean; current: boolean }[],
+    aiMarkers: { x: number; z: number }[] = [],
+  ) {
     const ctx = c.getContext('2d')!;
     if (!this.minimapBg) this.minimapBg = renderMinimapBg();
 
@@ -393,6 +508,17 @@ export class UI {
       ctx.fill();
     }
 
+    // AI opponent dot(s)
+    for (const m of aiMarkers) {
+      let [ax, ay] = toMap(m.x, m.z);
+      ax = Math.max(6, Math.min(c.width - 6, ax));
+      ay = Math.max(6, Math.min(c.height - 6, ay));
+      ctx.beginPath();
+      ctx.arc(ax, ay, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#42a5f5';
+      ctx.fill();
+    }
+
     // boat triangle
     ctx.save();
     ctx.translate(c.width / 2, c.height / 2);
@@ -409,10 +535,14 @@ export class UI {
 
   // ---------------------------------------------------------------- results
 
-  showResults(mode: GameMode, diff: Difficulty, boat: BoatSpec, score: number, timeMs: number, finished: boolean) {
+  showResults(
+    mode: GameMode, diff: Difficulty, boat: BoatSpec, score: number, timeMs: number, finished: boolean,
+    titleOverride?: string,
+  ) {
     this.resultsData = { mode, diff, boat, score, timeMs };
     const el = this.screens.get('results')!;
-    (el.querySelector('#res-title') as HTMLElement).textContent = finished ? '🏁 Finished!' : '🚪 Run Ended';
+    (el.querySelector('#res-title') as HTMLElement).textContent =
+      titleOverride ?? (finished ? '🏁 Finished!' : '🚪 Run Ended');
     (el.querySelector('#res-score') as HTMLElement).innerHTML = `Score: <b style="color:var(--accent)">${score}</b>`;
     (el.querySelector('#res-detail') as HTMLElement).textContent =
       `${mode.emoji} ${mode.name} · ${diff.name} · ${boat.name} · time ${formatTime(timeMs)}`;
@@ -453,6 +583,7 @@ export class UI {
     });
     this.enteringName = false;
     this.onSound?.('select');
+    this.onScoreSubmitted?.(mode.id, diff.id);
     this.screens.get('results')!.querySelector('#res-name-section')!.classList.add('hidden');
     this.renderScoreTable(
       this.screens.get('results')!.querySelector('#res-table') as HTMLElement,
@@ -487,6 +618,14 @@ export class UI {
     el.textContent = connected
       ? `🎮 ${name.slice(0, 40)} connected`
       : '🎮 No controller — keyboard: W/S throttle, A/D steer';
+  }
+
+  /** Split-screen override: P1 is always keyboard, P2 needs a gamepad plugged in. */
+  setPadStatusSplit(p2Connected: boolean) {
+    const el = document.getElementById('pad-status')!;
+    el.textContent = p2Connected
+      ? '🧑 P1: keyboard · 🎮 P2: controller connected'
+      : '🧑 P1: keyboard · 🎮 P2: plug in a controller!';
   }
 }
 

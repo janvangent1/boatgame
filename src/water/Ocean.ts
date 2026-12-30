@@ -9,13 +9,14 @@ import { GerstnerWaves, MAX_WAVES } from './GerstnerWaves';
 const VERT = /* glsl */ `
 uniform float uTime;
 uniform float uAmpScale;
-uniform int uNumWaves;
-uniform vec4 uWaveA[${MAX_WAVES}]; // dirX, dirZ, amplitude, k
-uniform vec2 uWaveB[${MAX_WAVES}]; // omega, q
+uniform int   uNumWaves;
+uniform vec4  uWaveA[${MAX_WAVES}]; // dirX, dirZ, amplitude, k
+uniform vec2  uWaveB[${MAX_WAVES}]; // omega, q
 
-varying vec3 vWorldPos;
-varying vec3 vNormal;
+varying vec3  vWorldPos;
+varying vec3  vNormal;
 varying float vCrest;
+varying float vDepth;   // 0 = flat calm, 1 = steep wave
 
 float seaMask(vec2 p) {
   float t = clamp((p.y - 60.0) / 190.0, 0.0, 1.0);
@@ -26,21 +27,20 @@ void main() {
   vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
   float mask = seaMask(wp.xz) * uAmpScale;
 
-  vec3 disp = vec3(0.0);
-  vec3 nrm = vec3(0.0, 1.0, 0.0);
+  vec3  disp  = vec3(0.0);
+  vec3  nrm   = vec3(0.0, 1.0, 0.0);
   float crest = 0.0;
 
   for (int i = 0; i < ${MAX_WAVES}; i++) {
     if (i >= uNumWaves) break;
-    vec2 dir = uWaveA[i].xy;
-    float a = uWaveA[i].z * mask;
-    float k = uWaveA[i].w;
+    vec2  dir   = uWaveA[i].xy;
+    float a     = uWaveA[i].z * mask;
+    float k     = uWaveA[i].w;
     float omega = uWaveB[i].x;
-    float q = uWaveB[i].y;
+    float q     = uWaveB[i].y;
 
     float phase = k * dot(dir, wp.xz) - omega * uTime;
-    float c = cos(phase);
-    float s = sin(phase);
+    float c = cos(phase), s = sin(phase);
 
     disp.x += q * a * dir.x * c;
     disp.z += q * a * dir.y * c;
@@ -49,72 +49,130 @@ void main() {
     nrm.x -= dir.x * k * a * c;
     nrm.z -= dir.y * k * a * c;
     nrm.y -= q * k * a * s;
-    crest += q * k * a * s;
+    crest  += q * k * a * s;
   }
 
   vWorldPos = wp + disp;
-  vNormal = normalize(nrm);
-  vCrest = crest;
+  vNormal   = normalize(nrm);
+  vCrest    = crest;
+  vDepth    = clamp(disp.y / max(uAmpScale * 0.4, 0.01), 0.0, 1.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
 }
 `;
 
 const FRAG = /* glsl */ `
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyColor;
-uniform vec3 uHorizonColor;
-uniform vec3 uDeepColor;
-uniform vec3 uShallowColor;
-uniform vec3 uCamPos;
+precision highp float;
+
+uniform vec3  uSunDir;
+uniform vec3  uSunColor;
+uniform vec3  uSkyColor;
+uniform vec3  uHorizonColor;
+uniform vec3  uDeepColor;
+uniform vec3  uShallowColor;
+uniform vec3  uCamPos;
 uniform float uTime;
 
-varying vec3 vWorldPos;
-varying vec3 vNormal;
+varying vec3  vWorldPos;
+varying vec3  vNormal;
 varying float vCrest;
+varying float vDepth;
 
-// small ripple detail so the surface sparkles up close
-vec3 detailNormal(vec2 p, float t) {
-  float n1 = sin(p.x * 1.7 + t * 1.9) * cos(p.y * 1.3 - t * 1.4);
-  float n2 = sin((p.x + p.y) * 2.9 - t * 2.6);
-  return normalize(vec3(n1 * 0.06 + n2 * 0.03, 1.0, n1 * 0.04 - n2 * 0.05));
+// ── 3-octave animated ripple detail normal ───────────────────────────────────
+vec3 rippleNormal(vec2 p, float t) {
+  float u = 0.0, v = 0.0;
+  // medium chop
+  u += 0.055 * sin(p.x * 1.80 + t * 1.60) * cos(p.y * 1.40 - t * 1.20);
+  v += 0.055 * cos(p.x * 1.60 - t * 1.30) * sin(p.y * 2.10 + t * 0.90);
+  // fine ripples
+  u += 0.028 * sin(p.x * 4.70 + p.y * 2.30 - t * 2.80);
+  v += 0.028 * cos(p.x * 3.10 - p.y * 4.90 + t * 2.10);
+  // micro sparkle
+  u += 0.012 * sin(p.x * 11.3 + p.y * 7.70 + t * 5.10);
+  v += 0.012 * cos(p.y * 13.7 - p.x * 9.10 - t * 4.30);
+  return normalize(vec3(u, 1.0, v));
+}
+
+// ── Cook-Torrance GGX microfacet specular ────────────────────────────────────
+float ggxD(float NdH, float alpha) {
+  float a2 = alpha * alpha;
+  float d  = NdH * NdH * (a2 - 1.0) + 1.0;
+  return a2 / (3.14159265 * d * d + 1e-6);
+}
+
+// ── multi-scale turbulent foam noise ────────────────────────────────────────
+float foamNoise(vec2 p, float t) {
+  float n = 0.0;
+  n += 0.500 * abs(sin(p.x * 2.10 + p.y * 1.70 + t * 1.10));
+  n += 0.250 * abs(sin(p.x * 4.50 - p.y * 3.20 - t * 1.70));
+  n += 0.125 * abs(sin(p.x * 9.10 + p.y * 5.60 + t * 2.40));
+  n += 0.063 * abs(sin(p.x * 17.3 - p.y * 12.8 - t * 3.10));
+  return n;
 }
 
 void main() {
-  vec3 n = normalize(vNormal);
-  vec3 dn = detailNormal(vWorldPos.xz, uTime);
-  n = normalize(vec3(n.x + dn.x, n.y, n.z + dn.z));
+  // ── blend Gerstner normal with animated ripples ──────────────────────────
+  vec3 gN = normalize(vNormal);
+  float dist = length(uCamPos - vWorldPos);
+  // fade detail normals at distance to avoid shimmer
+  float detail = 1.0 - smoothstep(50.0, 180.0, dist);
+  vec3 dN = rippleNormal(vWorldPos.xz * 0.20, uTime);
+  vec3 n  = normalize(vec3(gN.x + dN.x * detail, gN.y, gN.z + dN.z * detail));
 
   vec3 viewDir = normalize(uCamPos - vWorldPos);
-  float ndv = max(dot(n, viewDir), 0.0);
-  float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
 
-  // reflected sky colour by reflected-ray elevation
-  vec3 r = reflect(-viewDir, n);
-  float skyT = clamp(r.y * 1.6, 0.0, 1.0);
+  // ── Schlick Fresnel ──────────────────────────────────────────────────────
+  float cosV    = max(dot(n, viewDir), 0.0);
+  float fresnel = 0.035 + 0.965 * pow(1.0 - cosV, 5.0);
+
+  // ── sky reflection + sun disk ────────────────────────────────────────────
+  vec3 refl  = reflect(-viewDir, n);
+  float skyT = clamp(refl.y * 2.0 + 0.15, 0.0, 1.0);
   vec3 skyRefl = mix(uHorizonColor, uSkyColor, skyT);
+  // sharp sun disk in reflection
+  float sunDisk = pow(max(dot(refl, uSunDir), 0.0), 1800.0);
+  skyRefl += uSunColor * sunDisk * 12.0;
 
-  // water body colour — deeper where we look along the surface
-  float depthMix = pow(ndv, 0.6);
-  vec3 water = mix(uDeepColor, uShallowColor, depthMix * 0.55);
+  // ── water body color (view-angle dependent depth) ────────────────────────
+  float lookAngle = 1.0 - cosV;           // 0 = straight down, 1 = grazing
+  vec3 waterCol = mix(uDeepColor, uShallowColor, pow(max(1.0 - lookAngle, 0.0), 0.7) * 0.55);
 
-  // sun glints
-  vec3 h = normalize(viewDir + uSunDir);
-  float spec = pow(max(dot(n, h), 0.0), 240.0) * 2.2;
-  spec += pow(max(dot(n, h), 0.0), 40.0) * 0.25;
+  // ── two-lobe GGX specular (sharp core + soft halo) ──────────────────────
+  vec3  h   = normalize(viewDir + uSunDir);
+  float NdH = max(dot(n, h), 0.0);
+  float NdV = max(dot(n, viewDir), 0.0);
+  float spec = ggxD(NdH, 0.020) * 0.25   // razor-sharp sun glint
+             + ggxD(NdH, 0.110) * 0.045; // wide velvet halo
+  float specF = 0.02 + 0.98 * pow(1.0 - max(dot(viewDir, h), 0.0), 5.0);
+  vec3 specCol = uSunColor * spec * specF;
 
-  // foam at steep crests
-  float foam = smoothstep(0.55, 0.95, vCrest);
-  foam *= 0.55 + 0.45 * sin(vWorldPos.x * 3.1 + vWorldPos.z * 2.7 + uTime * 2.0);
+  // ── subsurface scattering (lit-from-beneath translucency) ────────────────
+  float sssView  = pow(max(dot(viewDir, -uSunDir), 0.0), 3.5);
+  float sssCrest = smoothstep(0.25, 0.85, vCrest) * 0.5;
+  float sss = (sssView * 0.18 + sssCrest * 0.10) * (1.0 - fresnel);
+  vec3 sssCol = vec3(0.08, 0.60, 0.52) * sss * uSunColor * 0.9;
 
-  vec3 col = mix(water, skyRefl, fresnel);
-  col += uSunColor * spec;
-  col = mix(col, vec3(0.92, 0.96, 0.98), clamp(foam, 0.0, 0.8));
+  // ── turbulent foam at crests ─────────────────────────────────────────────
+  float noise    = foamNoise(vWorldPos.xz * 0.055, uTime * 0.45);
+  float crestFoam = smoothstep(0.48, 0.88, vCrest) * (0.50 + 0.50 * noise);
+  // thin wisps between crests
+  float wispFoam  = smoothstep(0.30, 0.55, vCrest) * noise * 0.30;
+  float totalFoam = clamp(crestFoam + wispFoam, 0.0, 0.88);
+  // foam color: slightly blue-tinted white
+  vec3 foamCol = mix(vec3(0.80, 0.88, 0.94), vec3(0.96, 0.98, 1.00), noise);
 
-  // distance fog towards horizon
-  float dist = length(uCamPos - vWorldPos);
-  float fog = 1.0 - exp(-dist * 0.00035);
-  col = mix(col, uHorizonColor, fog);
+  // ── composite ────────────────────────────────────────────────────────────
+  vec3 col = mix(waterCol, skyRefl, fresnel);
+  col += specCol;
+  col += sssCol;
+  col  = mix(col, foamCol, totalFoam);
+
+  // ── horizon glow (clear sky — very light haze only near the horizon) ────
+  float fog = 1.0 - exp(-dist * 0.000055);
+  // sun-glow streaking across the horizon
+  vec3 flatView = normalize(viewDir * vec3(1.0, 0.0, 1.0));
+  float sunGlaze = pow(max(dot(flatView, normalize(uSunDir * vec3(1.0, 0.0, 1.0))), 0.0), 5.0);
+  vec3 horizonGlow = mix(uHorizonColor, uSunColor * 0.75, sunGlaze * 0.45);
+  col = mix(col, horizonGlow, fog * 0.55);
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -124,8 +182,8 @@ export class Ocean {
   mesh: THREE.Mesh;
   skirt: THREE.Mesh;
   material: THREE.ShaderMaterial;
-  private gridSize = 700;
-  private segments = 360;
+  private readonly gridSize = 700;
+  private readonly segments = 360;
 
   constructor(public waves: GerstnerWaves) {
     const waveA: THREE.Vector4[] = [];
@@ -140,18 +198,18 @@ export class Ocean {
       vertexShader: VERT,
       fragmentShader: FRAG,
       uniforms: {
-        uTime: { value: 0 },
-        uAmpScale: { value: 1 },
-        uNumWaves: { value: waves.waves.length },
-        uWaveA: { value: waveA },
-        uWaveB: { value: waveB },
-        uSunDir: { value: new THREE.Vector3(0.3, 0.6, 0.2).normalize() },
-        uSunColor: { value: new THREE.Color(1.0, 0.92, 0.75) },
-        uSkyColor: { value: new THREE.Color(0.25, 0.55, 0.85) },
-        uHorizonColor: { value: new THREE.Color(0.75, 0.87, 0.95) },
-        uDeepColor: { value: new THREE.Color(0.012, 0.10, 0.18) },
-        uShallowColor: { value: new THREE.Color(0.05, 0.42, 0.55) },
-        uCamPos: { value: new THREE.Vector3() },
+        uTime:         { value: 0 },
+        uAmpScale:     { value: 1 },
+        uNumWaves:     { value: waves.waves.length },
+        uWaveA:        { value: waveA },
+        uWaveB:        { value: waveB },
+        uSunDir:       { value: new THREE.Vector3(0.3, 0.6, 0.2).normalize() },
+        uSunColor:     { value: new THREE.Color(1.05, 0.92, 0.72) },
+        uSkyColor:     { value: new THREE.Color(0.18, 0.48, 0.82) },
+        uHorizonColor: { value: new THREE.Color(0.68, 0.82, 0.92) },
+        uDeepColor:    { value: new THREE.Color(0.004, 0.058, 0.130) },
+        uShallowColor: { value: new THREE.Color(0.038, 0.350, 0.520) },
+        uCamPos:       { value: new THREE.Vector3() },
       },
     });
 
@@ -160,31 +218,30 @@ export class Ocean {
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false;
 
-    // flat far skirt with the same material (waves fade out via fog anyway)
-    const skirtGeo = new THREE.PlaneGeometry(20000, 20000, 24, 24);
+    // flat far skirt (waves die out via fog; just match the material)
+    const skirtGeo = new THREE.PlaneGeometry(20000, 20000, 2, 2);
     skirtGeo.rotateX(-Math.PI / 2);
     this.skirt = new THREE.Mesh(skirtGeo, this.material);
-    this.skirt.position.y = -0.25; // tucked under the detailed grid
+    this.skirt.position.y = -0.3;
     this.skirt.frustumCulled = false;
   }
 
   addTo(scene: THREE.Scene) {
-    scene.add(this.mesh);
-    scene.add(this.skirt);
+    scene.add(this.mesh, this.skirt);
   }
 
   update(camera: THREE.Camera) {
     const u = this.material.uniforms;
-    u.uTime.value = this.waves.time;
+    u.uTime.value     = this.waves.time;
     u.uAmpScale.value = this.waves.amplitudeScale;
     u.uCamPos.value.copy((camera as THREE.PerspectiveCamera).position);
 
-    // follow the camera, snapped to the vertex grid to avoid swimming
+    // snap to vertex grid to avoid vertex swimming
     const step = this.gridSize / this.segments;
     const cx = Math.round(camera.position.x / step) * step;
     const cz = Math.round(camera.position.z / step) * step;
     this.mesh.position.set(cx, 0, cz);
-    this.skirt.position.set(camera.position.x, -0.25, camera.position.z);
+    this.skirt.position.set(camera.position.x, -0.3, camera.position.z);
   }
 
   setSun(dir: THREE.Vector3, color: THREE.Color) {

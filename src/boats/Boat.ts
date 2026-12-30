@@ -30,6 +30,10 @@ export class Boat {
   forwardSpeed = 0;
   capsizedTime = 0;
 
+  /** canoe-only: the 'paddle' sub-object, animated with a stroke each physics step */
+  private paddle: THREE.Object3D | null = null;
+  private paddleT = 0;
+
   private prevPos = new THREE.Vector3();
   private prevQuat = new THREE.Quaternion();
   private curPos = new THREE.Vector3();
@@ -56,7 +60,7 @@ export class Boat {
       .setTranslation(position.x, position.y, position.z)
       .setRotation(quatFromHeading(headingRad))
       .setLinearDamping(0.08)
-      .setAngularDamping(1.4)
+      .setAngularDamping(4.5)
       .setCcdEnabled(true);
     this.body = world.createRigidBody(desc);
     const col = RAPIER.ColliderDesc.cuboid(spec.halfExtents.x, spec.halfExtents.y, spec.halfExtents.z)
@@ -64,8 +68,17 @@ export class Boat {
       .setFriction(0.4)
       .setRestitution(0.15);
     world.createCollider(col, this.body);
+    // Keel ballast: shifts COM ~28% of half-height toward the keel so boats don't tip at every ripple.
+    // Tiny ball stays inside the hull cuboid — no extra collision surface.
+    const ballast = RAPIER.ColliderDesc.ball(0.01)
+      .setTranslation(0, -spec.halfExtents.y * 0.75, 0)
+      .setMass(spec.mass * 0.6)
+      .setFriction(0)
+      .setRestitution(0);
+    world.createCollider(ballast, this.body);
 
     this.model = buildBoatModel(spec);
+    this.paddle = this.model.getObjectByName('paddle') ?? null;
     this.syncImmediate();
   }
 
@@ -104,7 +117,7 @@ export class Boat {
       let f = forcePerProbe * sub;
 
       // damp vertical motion relative to the moving wave surface
-      const vpy = lv.y + (av.z * (p.x - t.x) - av.x * (p.z - t.z)) * -1; // ω×r, y component
+      const vpy = lv.y + av.z * (p.x - t.x) - av.x * (p.z - t.z); // ω×r y-component: (ω×r)_y = ωz·rx − ωx·rz
       const surfVy = this.waves.getSurfaceVelocityY(p.x, p.z);
       f -= s.verticalDamp * (vpy - surfVy) * (s.mass / n);
 
@@ -161,19 +174,45 @@ export class Boat {
       const yaw = -input.steer * s.rudderTorque * authority;
       body.applyTorqueImpulse({ x: 0, y: yaw * dt, z: 0 }, true);
 
-      // lean into the turn
-      const bank = -input.steer * s.bankFactor * THREE.MathUtils.clamp(Math.abs(this.forwardSpeed) / 8, 0, 1);
+      // lean into the turn (torque around forward axis; positive steer → right side down)
+      const bank = input.steer * s.bankFactor * THREE.MathUtils.clamp(Math.abs(this.forwardSpeed) / 8, 0, 1);
       this._f.copy(fwd).multiplyScalar(bank);
-      body.applyTorqueImpulse({ x: this._f.x * dt, y: this._f.y * dt, z: this._f.z * dt }, true);
+      body.applyTorqueImpulse({ x: this._f.x * dt, y: 0, z: this._f.z * dt }, true);
     }
 
     // ---------- righting torque (stability) ----------
-    const stab = s.rollStability * (assists.antiCapsize ? 8 : 1);
-    this._f.copy(bodyUp).cross(UP).multiplyScalar(stab * -1); // torque pulling bodyUp towards world up
-    // damp roll/pitch rates
-    this._f.x -= av.x * stab * 0.12;
-    this._f.z -= av.z * stab * 0.12;
-    body.applyTorqueImpulse({ x: this._f.x * dt, y: 0, z: this._f.z * dt }, true);
+    if (assists.antiCapsize) {
+      // Easy mode: dead zone of ~8° lets the boat sway naturally; only correct beyond that.
+      const tilt = this._f.copy(bodyUp).cross(UP);
+      const tiltMag = tilt.length();
+      const avNow = body.angvel();
+      if (tiltMag > 0.14) {
+        tilt.multiplyScalar(1 / tiltMag);
+        const corrRate = Math.min((tiltMag - 0.14) * 4.5, 1.2);
+        body.setAngvel({
+          x: avNow.x * 0.88 + tilt.x * corrRate,
+          y: avNow.y,
+          z: avNow.z * 0.88 + tilt.z * corrRate,
+        }, true);
+      } else {
+        body.setAngvel({ x: avNow.x * 0.96, y: avNow.y, z: avNow.z * 0.96 }, true);
+      }
+    } else {
+      // Normal/Realistic: spring-damper torque impulse.
+      // Coefficient 0.10 keeps α = rollDamp*dt/I_z < 2 and Det > 0 (no oscillation).
+      this._f.copy(bodyUp).cross(UP).multiplyScalar(-s.rollStability);
+      const rollDamp = s.rollStability * 0.10;
+      this._f.x -= av.x * rollDamp;
+      this._f.z -= av.z * rollDamp;
+      body.applyTorqueImpulse({ x: this._f.x * dt, y: 0, z: this._f.z * dt }, true);
+      // Cap roll rate after impulse — prevents single-frame wave spikes from insta-capsizing.
+      const avPost = body.angvel();
+      const rollRate = Math.sqrt(avPost.x * avPost.x + avPost.z * avPost.z);
+      if (rollRate > 2.5) {
+        const scale = 2.5 / rollRate;
+        body.setAngvel({ x: avPost.x * scale, y: avPost.y, z: avPost.z * scale }, true);
+      }
+    }
 
     // ---------- assists ----------
     if (assists.autoStraighten && Math.abs(input.steer) < 0.05 && wet > 0) {
@@ -184,6 +223,19 @@ export class Boat {
     // ---------- capsize tracking ----------
     if (bodyUp.y < 0.15) this.capsizedTime += dt;
     else this.capsizedTime = 0;
+
+    // ---------- paddle stroke (canoe) ----------
+    if (this.paddle) {
+      const pace = 1.6 + Math.min(Math.abs(throttle), 1) * 2.2;
+      this.paddleT += dt * pace;
+      this.paddle.rotation.x = 0.15 + Math.sin(this.paddleT) * 0.45;
+      this.paddle.rotation.z = 0.95 + Math.cos(this.paddleT) * 0.18;
+    }
+  }
+
+  get angvel(): THREE.Vector3 {
+    const a = this.body.angvel();
+    return new THREE.Vector3(a.x, a.y, a.z);
   }
 
   get isCapsized() {

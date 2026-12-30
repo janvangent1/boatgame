@@ -3,3 +3,9 @@ dist/
 *.local
 .DS_Store
 verify-out/
+
+# build outputs / temp
+*.exe
+build/
+__pycache__/
+*-tmp.mjs
