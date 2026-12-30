@@ -42,11 +42,18 @@ export class Particles {
       fragmentShader: /* glsl */ `
         varying vec3 vColor;
         varying float vSize;
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
         void main() {
-          vec2 d = gl_PointCoord - 0.5;
-          float a = smoothstep(0.5, 0.18, length(d));
-          if (vSize <= 0.001) discard;
-          gl_FragColor = vec4(vColor, a * 0.85);
+          vec2 p = gl_PointCoord - 0.5;
+          float n = hash(floor(gl_PointCoord * 9.0));
+          float r = length(p * vec2(1.0, 1.18));
+          float a = smoothstep(0.50, 0.10, r + n * 0.08);
+          a *= 0.55 + 0.45 * hash(gl_PointCoord * 17.0);
+          if (vSize <= 0.001 || a < 0.03) discard;
+          vec3 foam = mix(vColor, vec3(0.78, 0.88, 0.93), 0.22);
+          gl_FragColor = vec4(foam, a * 0.62);
         }
       `,
       vertexColors: true,
