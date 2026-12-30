@@ -1,6 +1,6 @@
 # Upgrade contract (parallel agents)
 
-This file is the shared contract for the hockey-quality upgrade. Stay inside your owned files unless the contract says otherwise.
+This file is the shared contract for the Bootspel boat-game upgrade. Stay inside your owned files unless the contract says otherwise. Do not copy hockey rules, stadiums, or hockey assets into this project.
 
 ## Coordinate system
 - Three.js: Y up, boat forward is local **-Z**.
