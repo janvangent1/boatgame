@@ -128,7 +128,8 @@ export function buildTerrainMesh(segments = 280): THREE.Mesh {
   return mesh;
 }
 
-export function buildTerrainCollider(world: RAPIER.World, segments = 200) {
+/** Collider grid matches the visual mesh default (280) so shoreline contact follows the drawn terrain. Heights still come from `terrainHeight`. */
+export function buildTerrainCollider(world: RAPIER.World, segments = 280) {
   const size = WORLD_HALF * 2;
   const n = segments + 1;
   const vertices = new Float32Array(n * n * 3);
