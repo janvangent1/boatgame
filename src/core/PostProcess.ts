@@ -30,9 +30,9 @@ export class PostProcess {
     // Threshold sits above the sky's linear brightness so the dome does not bloom white.
     this.bloom = new UnrealBloomPass(
       new THREE.Vector2(this.width, this.height),
-      0.22,
-      0.42,
-      1.45,
+      0.10,
+      0.35,
+      1.85,
     );
     this.composer.addPass(this.bloom);
 

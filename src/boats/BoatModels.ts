@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { BoatSpec } from './BoatSpec';
+import { ALL_BOATS, BoatSpec } from './BoatSpec';
+import { loadGltfScene } from '../render/gltf';
 
 export const BOAT_MODEL_IDS: BoatSpec['id'][] = [
   'speedboat', 'jetski', 'catamaran', 'cruiseship',
@@ -10,9 +10,13 @@ export const BOAT_MODEL_IDS: BoatSpec['id'][] = [
 export const ENV_MODEL_IDS = ['trees', 'dock', 'buoy', 'harbour', 'driver'] as const;
 export type EnvModelId = typeof ENV_MODEL_IDS[number];
 
+/** Tevy boats arrive at real-world metres, Y-up, bow toward +Z. */
+const REAL_SCALE_IDS = new Set<BoatSpec['id']>([
+  'speedboat', 'jetski', 'cruiseship', 'containership', 'fishingboat', 'canoe',
+]);
+
 const boatCache = new Map<BoatSpec['id'], THREE.Group>();
 const envCache = new Map<EnvModelId, THREE.Group>();
-const loader = new GLTFLoader();
 
 let boatPreload: Promise<void> | null = null;
 let envPreload: Promise<void> | null = null;
@@ -21,35 +25,65 @@ function assetUrl(path: string): string {
   return `/${path}`.replace(/\/{2,}/g, '/');
 }
 
-function loadGltf(url: string): Promise<THREE.Group> {
-  return new Promise((resolve, reject) => {
-    loader.load(
-      url,
-      (gltf) => {
-        const root = gltf.scene;
-        root.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-          }
-        });
-        resolve(root);
-      },
-      undefined,
-      (err) => reject(err),
-    );
-  });
+function specById(id: BoatSpec['id']): BoatSpec {
+  return ALL_BOATS.find((s) => s.id === id) ?? ALL_BOATS[0];
+}
+
+function hullBottom(spec: BoatSpec): number {
+  return spec.probes[0]?.y ?? -spec.halfExtents.y;
+}
+
+function fitRealScaleBoat(root: THREE.Group, spec: BoatSpec): THREE.Group {
+  const wrap = new THREE.Group();
+  wrap.name = spec.id;
+  root.rotation.y = Math.PI;
+  wrap.add(root);
+  wrap.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(wrap);
+  const size = box.getSize(new THREE.Vector3());
+  const targetLen = spec.halfExtents.z * 2;
+  const scale = targetLen / Math.max(size.z, 0.001);
+  wrap.scale.setScalar(scale);
+  wrap.updateMatrixWorld(true);
+
+  const fitted = new THREE.Box3().setFromObject(wrap);
+  const center = fitted.getCenter(new THREE.Vector3());
+  wrap.position.x -= center.x;
+  wrap.position.z -= center.z;
+  wrap.position.y += hullBottom(spec) - fitted.min.y;
+  wrap.updateMatrixWorld(true);
+
+  if (spec.id === 'canoe') {
+    const oar = wrap.getObjectByName('oar_L') ?? wrap.getObjectByName('oar_R');
+    if (oar) oar.name = 'paddle';
+  }
+
+  if (spec.id === 'cruiseship' || spec.id === 'containership') {
+    const top = new THREE.Box3().setFromObject(wrap);
+    const y = top.max.y - 0.15;
+    const z0 = spec.id === 'cruiseship' ? 2.2 : 4.6;
+    for (const [name, z] of [['funnel_0', z0], ['funnel_1', z0 + 0.4]] as const) {
+      const empty = new THREE.Object3D();
+      empty.name = name;
+      empty.position.set(0, y, z);
+      wrap.add(empty);
+    }
+  }
+
+  return wrap;
 }
 
 async function loadInto<K extends string>(
   id: K,
   url: string,
   cache: Map<K, THREE.Group>,
+  fit?: (root: THREE.Group) => THREE.Group,
 ): Promise<void> {
   if (cache.has(id)) return;
   try {
-    const scene = await loadGltf(url);
-    cache.set(id, scene);
+    const scene = await loadGltfScene(url);
+    cache.set(id, fit ? fit(scene) : scene);
   } catch (err) {
     console.warn(`[BoatModels] missing ${url}, procedural fallback will be used`, err);
   }
@@ -59,7 +93,12 @@ async function loadInto<K extends string>(
 export function preloadBoatModels(): Promise<void> {
   if (!boatPreload) {
     boatPreload = Promise.all(
-      BOAT_MODEL_IDS.map((id) => loadInto(id, assetUrl(`models/boats/${id}.glb`), boatCache)),
+      BOAT_MODEL_IDS.map((id) => loadInto(
+        id,
+        assetUrl(`models/boats/${id}.glb`),
+        boatCache,
+        REAL_SCALE_IDS.has(id) ? (root) => fitRealScaleBoat(root, specById(id)) : undefined,
+      )),
     ).then(() => undefined);
   }
   return boatPreload;
@@ -106,6 +145,7 @@ function cloneHierarchy(src: THREE.Object3D): THREE.Group {
 }
 
 function tintPaint(root: THREE.Object3D, spec: BoatSpec): void {
+  if (REAL_SCALE_IDS.has(spec.id)) return;
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

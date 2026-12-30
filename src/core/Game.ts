@@ -20,6 +20,7 @@ import { Particles } from '../fx/Particles';
 import { GhostRecorder, GhostPlayer } from './GhostSystem';
 import { buildBoatModel, FUNNEL_TOPS } from '../boats/BoatVisuals';
 import { createGraphics, type Graphics } from '../render/Graphics';
+import { setDaySkySun } from '../render/look';
 import { PowerUpSystem, PowerUpKind, makePowerRacePickups } from './PowerUpSystem';
 import { TreasureSystem } from './TreasureSystem';
 import { FunnelSmoke } from '../fx/CruiseSmoke';
@@ -171,6 +172,7 @@ export class Game {
     this.renderer.toneMappingExposure = 0.82;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setClearColor(0x7ea8c4, 1);
 
     this.cam = new ChaseCamera(innerWidth / innerHeight);
     this.cam2 = new ChaseCamera(innerWidth / innerHeight);
@@ -183,6 +185,7 @@ export class Game {
 
     this.sky = new Sky();
     this.sky.scale.setScalar(45000);
+    this.sky.material.fog = false;
     this.scene.add(this.sky);
 
     const sunColor = new THREE.Color(1.05, 0.94, 0.78);
@@ -212,6 +215,7 @@ export class Game {
 
     this.post = new PostProcess(this.renderer, this.scene, this.cam.camera);
     this.post2 = new PostProcess(this.renderer, this.scene, this.cam2.camera);
+    this.sky.material.fog = false;
     this.gfx = createGraphics({
       renderer: this.renderer,
       scene: this.scene,
@@ -345,7 +349,10 @@ export class Game {
     this.fill.position.set(-this.sun.x, this.sun.y * 0.5, -this.sun.z);
     this.renderer.toneMappingExposure = w.exposure;
     this.scene.fog = new THREE.Fog(w.fogColor, w.fogNear, w.fogFar);
-    this.scene.background = new THREE.Color(w.fogColor);
+    this.scene.background = null;
+    this.sky.material.fog = false;
+    this.sky.visible = false;
+    setDaySkySun(this.scene, this.sun, sunColor);
     this.rain.setEnabled(w.rain > 0);
     void tryApplyWeatherLook(this.scene, w);
   }

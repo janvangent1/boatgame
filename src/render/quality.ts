@@ -29,7 +29,7 @@ export interface QualityPreset {
 }
 
 export const QUALITY_PRESETS: readonly QualityPreset[] = [
-  { maxPixelRatio: 2.00, pixelScale: 1.00, shadows: true,  shadowMap: 2048, bloom: true,  bloomStrength: 0.22, fxaa: true,  oceanSegments: 360, envLight: true },
+  { maxPixelRatio: 2.00, pixelScale: 1.00, shadows: true,  shadowMap: 2048, bloom: true,  bloomStrength: 0.10, fxaa: true,  oceanSegments: 360, envLight: true },
   { maxPixelRatio: 1.75, pixelScale: 1.00, shadows: true,  shadowMap: 2048, bloom: false, bloomStrength: 0.00, fxaa: true,  oceanSegments: 320, envLight: true },
   { maxPixelRatio: 1.50, pixelScale: 1.00, shadows: true,  shadowMap: 1024, bloom: false, bloomStrength: 0.00, fxaa: true,  oceanSegments: 280, envLight: true },
   { maxPixelRatio: 1.25, pixelScale: 1.00, shadows: false, shadowMap: 512,  bloom: false, bloomStrength: 0.00, fxaa: true,  oceanSegments: 220, envLight: false },

@@ -1,6 +1,6 @@
 # Blender model export
 
-Game GLBs are fitted from CC0 sources, then exported uncompressed so Three.js 0.165 `GLTFLoader` can load them (no meshopt / KTX2).
+Game boats use CC0 sources. Photoreal Tevy GLBs stay meshopt/KTX2; the runtime loader reads those with MeshoptDecoder and KTX2Loader (`public/basis/`).
 
 ## Sources (all CC0)
 

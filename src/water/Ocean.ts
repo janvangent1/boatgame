@@ -134,7 +134,7 @@ void main() {
   vec3 viewDir = normalize(uCamPos - vWorldPos);
 
   float cosV    = max(dot(n, viewDir), 0.0);
-  float fresnel = 0.028 + 0.72 * pow(1.0 - cosV, 5.0);
+  float fresnel = 0.02 + 0.86 * pow(1.0 - cosV, 4.2);
 
   vec3 refl  = reflect(-viewDir, n);
   float skyT = clamp(refl.y * 2.0 + 0.15, 0.0, 1.0);
@@ -143,27 +143,27 @@ void main() {
   skyRefl += uSunColor * sunDisk * 3.2;
 
   float lookAngle = 1.0 - cosV;
-  float shallowT = 1.0 - smoothstep(0.4, 7.5, column);
-  vec3 waterCol = mix(uDeepColor, uShallowColor, pow(max(1.0 - lookAngle, 0.0), 0.7) * 0.42);
-  waterCol = mix(waterCol, uShallowColor, shallowT * 0.72);
-  waterCol = mix(waterCol, uShoreColor, smoothstep(1.6, 0.15, column) * 0.55);
+  float shallowT = 1.0 - smoothstep(0.25, 4.2, column);
+  vec3 waterCol = mix(uDeepColor, uShallowColor, pow(max(1.0 - lookAngle, 0.0), 0.85) * 0.22);
+  waterCol = mix(waterCol, uShallowColor, shallowT * 0.48);
+  waterCol = mix(waterCol, uShoreColor, smoothstep(1.1, 0.08, column) * 0.42);
 
   vec3  h   = normalize(viewDir + uSunDir);
   float NdH = max(dot(n, h), 0.0);
-  float spec = ggxD(NdH, 0.028) * 0.10
-             + ggxD(NdH, 0.140) * 0.028;
+  float spec = ggxD(NdH, 0.018) * 0.16
+             + ggxD(NdH, 0.090) * 0.035;
   float specF = 0.02 + 0.98 * pow(1.0 - max(dot(viewDir, h), 0.0), 5.0);
   vec3 specCol = uSunColor * spec * specF * 0.85;
 
   float sssView  = pow(max(dot(viewDir, -uSunDir), 0.0), 3.5);
   float sssCrest = smoothstep(0.25, 0.85, vCrest) * 0.5;
   float sss = (sssView * 0.14 + sssCrest * 0.08) * (1.0 - fresnel);
-  vec3 sssCol = vec3(0.06, 0.48, 0.44) * sss * uSunColor * 0.75;
+  vec3 sssCol = vec3(0.03, 0.22, 0.24) * sss * uSunColor * 0.55;
 
   float noise    = foamNoise(vWorldPos.xz * 0.055, uTime * 0.45);
-  float crestFoam = smoothstep(0.52, 0.92, vCrest) * (0.42 + 0.40 * noise);
-  float wispFoam  = smoothstep(0.32, 0.58, vCrest) * noise * 0.22;
-  float shoreFoam = smoothstep(1.35, 0.08, column) * (0.45 + 0.55 * noise);
+  float crestFoam = smoothstep(0.62, 0.96, vCrest) * (0.28 + 0.32 * noise);
+  float wispFoam  = smoothstep(0.42, 0.68, vCrest) * noise * 0.14;
+  float shoreFoam = smoothstep(1.05, 0.06, column) * (0.32 + 0.40 * noise);
   shoreFoam *= 0.55 + 0.45 * sin(uTime * 1.7 + vWorldPos.x * 0.35 + vWorldPos.z * 0.28);
   float totalFoam = clamp(crestFoam + wispFoam + shoreFoam, 0.0, 0.90);
   vec3 foamCol = mix(vec3(0.78, 0.86, 0.90), vec3(0.93, 0.96, 0.97), noise);
@@ -228,6 +228,7 @@ export class Ocean {
       fragmentShader: FRAG,
       transparent: true,
       depthWrite: true,
+      side: THREE.DoubleSide,
       uniforms: {
         uTime:         { value: 0 },
         uAmpScale:     { value: 1 },
@@ -236,11 +237,11 @@ export class Ocean {
         uWaveB:        { value: waveB },
         uSunDir:       { value: new THREE.Vector3(0.3, 0.6, 0.2).normalize() },
         uSunColor:     { value: new THREE.Color(1.02, 0.94, 0.80) },
-        uSkyColor:     { value: new THREE.Color(0.22, 0.48, 0.82) },
-        uHorizonColor: { value: new THREE.Color(0.62, 0.76, 0.88) },
-        uDeepColor:    { value: new THREE.Color(0.012, 0.085, 0.16) },
-        uShallowColor: { value: new THREE.Color(0.07, 0.38, 0.46) },
-        uShoreColor:   { value: new THREE.Color(0.28, 0.46, 0.38) },
+        uSkyColor:     { value: new THREE.Color(0.18, 0.38, 0.62) },
+        uHorizonColor: { value: new THREE.Color(0.55, 0.66, 0.74) },
+        uDeepColor:    { value: new THREE.Color(0.012, 0.07, 0.11) },
+        uShallowColor: { value: new THREE.Color(0.04, 0.20, 0.24) },
+        uShoreColor:   { value: new THREE.Color(0.16, 0.28, 0.24) },
         uCamPos:       { value: new THREE.Vector3() },
         uQuality:      { value: 0 },
         uHeightMap:    { value: this.heightMap },
@@ -251,10 +252,11 @@ export class Ocean {
     this.mesh = new THREE.Mesh(this.makeGrid(this.segments), this.material);
     this.mesh.frustumCulled = false;
 
-    const skirtGeo = new THREE.PlaneGeometry(20000, 20000, 2, 2);
+    const skirtGeo = new THREE.PlaneGeometry(20000, 20000, 1, 1);
     skirtGeo.rotateX(-Math.PI / 2);
-    this.skirt = new THREE.Mesh(skirtGeo, this.material);
-    this.skirt.position.y = -0.3;
+    const skirtMat = new THREE.MeshBasicMaterial({ color: 0x0c3344 });
+    this.skirt = new THREE.Mesh(skirtGeo, skirtMat);
+    this.skirt.position.y = -12;
     this.skirt.frustumCulled = false;
   }
 
@@ -278,7 +280,7 @@ export class Ocean {
     const cx = Math.round(camera.position.x / step) * step;
     const cz = Math.round(camera.position.z / step) * step;
     this.mesh.position.set(cx, 0, cz);
-    this.skirt.position.set(camera.position.x, -0.3, camera.position.z);
+    this.skirt.position.set(camera.position.x, -12, camera.position.z);
   }
 
   setSun(dir: THREE.Vector3, color: THREE.Color) {

@@ -90,8 +90,8 @@ export function terrainHeight(x: number, z: number): number {
 
 const WET_SAND   = new THREE.Color(0xc4a86a);
 const DRY_SAND   = new THREE.Color(0xe8d4a0);
-const LOW_GRASS  = new THREE.Color(0x4caf50);
-const MID_GRASS  = new THREE.Color(0x558b2f);
+const LOW_GRASS  = new THREE.Color(0x4f6b38);
+const MID_GRASS  = new THREE.Color(0x3f5a2c);
 const ROCK       = new THREE.Color(0x7e7e74);
 const DARK_ROCK  = new THREE.Color(0x5a5a52);
 const SEABED     = new THREE.Color(0x6e6240);
@@ -170,7 +170,7 @@ function makeSandTexture(): THREE.CanvasTexture {
 
 function makeGrassTexture(): THREE.CanvasTexture {
   return canvasTexture((ctx, n, rand) => {
-    ctx.fillStyle = '#4e8a38';
+    ctx.fillStyle = '#4a6234';
     ctx.fillRect(0, 0, n, n);
     for (let i = 0; i < 7000; i++) {
       const x = rand() * n, y = rand() * n;
@@ -181,7 +181,7 @@ function makeGrassTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
     for (let i = 0; i < 1800; i++) {
-      ctx.fillStyle = `rgba(${70 + rand() * 40},${110 + rand() * 50},${40},${0.2 + rand() * 0.25})`;
+      ctx.fillStyle = `rgba(${58 + rand() * 28},${78 + rand() * 28},${36},${0.2 + rand() * 0.25})`;
       ctx.fillRect(rand() * n, rand() * n, 2, 2);
     }
   }, 29);

@@ -222,11 +222,9 @@ export class Wake {
       tx /= tlen;
       tz /= tlen;
 
-      this._toCam.set(camera.position.x - s.x, camera.position.y - s.y, camera.position.z - s.z);
-      // Camera-facing: width axis is perpendicular to both the trail and the view.
       this._tangent.set(tx, 0, tz);
-      this._side.crossVectors(this._toCam, this._tangent);
-      if (this._side.lengthSq() < 1e-6) this._side.set(-tz, 0, tx);
+      this._side.set(-tz, 0, tx);
+      if (this._side.lengthSq() < 1e-6) this._side.set(1, 0, 0);
       this._side.normalize();
 
       const grow = 1 + s.age * 0.55;

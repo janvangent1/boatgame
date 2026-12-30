@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfScene } from '../render/gltf';
+import { cloneLoadedBoatModel } from '../boats/BoatModels';
+import { CANOE, FISHINGBOAT, JETSKI, SPEEDBOAT } from '../boats/BoatSpec';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildTerrainMesh, buildTerrainCollider, terrainHeight, riverPoint } from './Terrain';
@@ -31,7 +33,6 @@ export const ENV_MODELS = {
   harbour: '/models/env/harbour.glb',
 } as const;
 
-const gltfLoader = new GLTFLoader();
 let buoyTemplate: THREE.Object3D | null = null;
 
 /**
@@ -42,17 +43,7 @@ export async function loadEnvGltf(url: string): Promise<THREE.Group | null> {
   try {
     const probe = await fetch(url, { method: 'GET' });
     if (!probe.ok) return null;
-    const buf = await probe.arrayBuffer();
-    const gltf = await gltfLoader.parseAsync(buf, url.replace(/[^/]+$/, ''));
-    const root = gltf.scene;
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-      }
-    });
-    return root;
+    return await loadGltfScene(url);
   } catch {
     return null;
   }
@@ -111,7 +102,7 @@ export class World {
       const x = (rand() - 0.5) * 3600;
       const z = (rand() - 0.5) * 3600;
       const h = terrainHeight(x, z);
-      if (h < 2.2 || h > 18) continue;
+      if (h < 1.6 || h > 18) continue;
       const variant = h < 5.4 && rand() > 0.42 ? 2 : rand() > 0.72 ? 1 : 0;
       this.treePlacements.push({
         x, y: h - 0.15, z,
@@ -127,10 +118,10 @@ export class World {
   private buildProceduralTreeInstances() {
     this.clearGroup(this.treeRoot);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.92 });
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.86 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3d8b40, roughness: 0.84 });
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x3d5a32, roughness: 0.86 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f5a32, roughness: 0.84 });
     const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x8d6e4c, roughness: 0.9 });
-    const frondMat = new THREE.MeshStandardMaterial({ color: 0x558b2f, roughness: 0.8, side: THREE.DoubleSide });
+    const frondMat = new THREE.MeshStandardMaterial({ color: 0x4a6234, roughness: 0.8, side: THREE.DoubleSide });
 
     const byVariant: TreePlacement[][] = [[], [], []];
     for (const p of this.treePlacements) byVariant[p.variant].push(p);
@@ -313,8 +304,8 @@ export class World {
       { x: 76, z: 219.6, ry: Math.PI + 0.1, color: 0xc62828 },
       { x: 84, z: 208.8, ry: -0.2, color: 0xf9a825 },
     ];
-    for (const m of moored) {
-      const obj = this.buildPropBoat(m.color);
+    for (const [i, m] of moored.entries()) {
+      const obj = this.buildPropBoat(m.color, i);
       obj.scale.setScalar(0.72);
       obj.position.set(m.x, 0.2, m.z);
       obj.rotation.y = m.ry;
@@ -367,10 +358,10 @@ export class World {
     const rand = mulberry32(4242);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a7a72, roughness: 0.95 });
     const darkRock = new THREE.MeshStandardMaterial({ color: 0x5c5c56, roughness: 0.93 });
-    const reedMat = new THREE.MeshStandardMaterial({ color: 0x6b8f3a, roughness: 0.85 });
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x5a6e38, roughness: 0.85 });
     const reedHead = new THREE.MeshStandardMaterial({ color: 0x8d6e4c, roughness: 0.8 });
 
-    const rockGeo = new THREE.IcosahedronGeometry(1, 0);
+    const rockGeo = new THREE.IcosahedronGeometry(1, 1);
     let rocks = 0;
     for (let i = 0; i < 900 && rocks < 70; i++) {
       const x = -90 + rand() * 200;
@@ -631,8 +622,8 @@ export class World {
       { x: -55, z: -255, ry: 0.9, color: 0x1d6a39 },
       { x: 225, z: -115, ry: -0.6, color: 0x4a235a },
     ];
-    for (const b of boats) {
-      const obj = this.buildPropBoat(b.color);
+    for (const [i, b] of boats.entries()) {
+      const obj = this.buildPropBoat(b.color, i);
       obj.position.set(b.x, 0.25, b.z);
       obj.rotation.y = b.ry;
       this.group.add(obj);
@@ -651,7 +642,10 @@ export class World {
     }
   }
 
-  private buildPropBoat(color: number): THREE.Group {
+  private buildPropBoat(color: number, variant = 0): THREE.Group {
+    const specs = [SPEEDBOAT, FISHINGBOAT, CANOE, JETSKI];
+    const loaded = cloneLoadedBoatModel(specs[variant % specs.length]);
+    if (loaded) return loaded;
     const g = new THREE.Group();
     const hullMat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xeceff1, roughness: 0.5 });
@@ -700,16 +694,65 @@ export class World {
 
   /** Swap in GLBs when the blender slice has published them. Procedural meshes stay if not. */
   private async upgradeFromModels() {
-    const [trees, dock, buoy, harbour] = await Promise.all([
+    const [trees, pine, spruce, plane, dock, buoy, harbour, lighthouse, rockL, rockM, rockS] = await Promise.all([
       loadEnvGltf(ENV_MODELS.trees),
+      loadEnvGltf('/models/env/pine.glb'),
+      loadEnvGltf('/models/env/spruce.glb'),
+      loadEnvGltf('/models/env/plane.glb'),
       loadEnvGltf(ENV_MODELS.dock),
       loadEnvGltf(ENV_MODELS.buoy),
       loadEnvGltf(ENV_MODELS.harbour),
+      loadEnvGltf('/models/env/lighthouse.glb'),
+      loadEnvGltf('/models/env/rock-large.glb'),
+      loadEnvGltf('/models/env/rock-medium.glb'),
+      loadEnvGltf('/models/env/rock-small.glb'),
     ]);
-    if (trees) this.applyTreeGltf(trees);
+    const realisticTrees = [pine, spruce, plane].filter((t): t is THREE.Group => !!t);
+    if (realisticTrees.length) this.applyRealisticTrees(realisticTrees);
+    else if (trees) this.applyTreeGltf(trees);
     if (dock) this.applyDockGltf(dock);
     if (buoy) this.applyBuoyGltf(buoy);
     if (harbour) this.applyHarbourGltf(harbour);
+    if (lighthouse) this.applyLighthouseGltf(lighthouse);
+    const rocks = [rockL, rockM, rockS].filter((r): r is THREE.Group => !!r);
+    if (rocks.length) this.applyRockGltf(rocks);
+  }
+
+  private applyRealisticTrees(variants: THREE.Group[]) {
+    this.clearGroup(this.treeRoot);
+    const buckets: TreePlacement[][] = variants.map(() => []);
+    for (const p of this.treePlacements) buckets[p.variant % variants.length].push(p);
+    const dummy = new THREE.Object3D();
+    for (let v = 0; v < variants.length; v++) {
+      const placements = buckets[v];
+      if (!placements.length) continue;
+      const source = variants[v];
+      source.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(source);
+      const height = Math.max(box.max.y - box.min.y, 0.001);
+      const fit = 12.5 / height;
+      source.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, placements.length);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        const local = mesh.matrixWorld.clone();
+        const placed = new THREE.Matrix4();
+        for (let i = 0; i < placements.length; i++) {
+          const p = placements[i];
+          dummy.position.set(p.x, p.y - box.min.y * fit * p.scale, p.z);
+          dummy.rotation.set(0, p.rotY, 0);
+          dummy.scale.setScalar(fit * p.scale);
+          dummy.updateMatrix();
+          placed.multiplyMatrices(dummy.matrix, local);
+          inst.setMatrixAt(i, placed);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        this.treeRoot.add(inst);
+      });
+    }
   }
 
   private applyTreeGltf(scene: THREE.Group) {
@@ -771,7 +814,14 @@ export class World {
   }
 
   private applyDockGltf(scene: THREE.Group) {
-    alignModel(scene, -2.1);
+    scene.updateMatrixWorld(true);
+    const raw = new THREE.Box3().setFromObject(scene);
+    const rawSize = raw.getSize(new THREE.Vector3());
+    if (rawSize.x > 40 || rawSize.z > 40 || rawSize.y > 20) {
+      const longest = Math.max(rawSize.x, rawSize.z, 0.001);
+      scene.scale.multiplyScalar(12 / longest);
+    }
+    alignModel(scene, -0.15);
     for (const dock of this.dockRoots) {
       this.clearGroup(dock);
       const clone = cloneSkinned(scene) as THREE.Object3D;
@@ -807,6 +857,10 @@ export class World {
     this.harbourBuoys = [];
     this.clearGroup(this.harbourRoot);
     scene.position.set(55, 0, 210);
+    scene.traverse((o) => {
+      const n = o.name.toLowerCase();
+      if (n.includes('lighthouse') || n.startsWith('lh_') || n.includes('shed')) o.visible = false;
+    });
     this.harbourRoot.add(scene);
     scene.traverse((o) => {
       const n = o.name.toLowerCase();
@@ -814,6 +868,77 @@ export class World {
         this.bobbers.push(o);
       }
     });
+  }
+
+  private applyLighthouseGltf(scene: THREE.Group) {
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scene);
+    const height = Math.max(box.max.y - box.min.y, 0.001);
+    const scale = 16 / height;
+    scene.scale.setScalar(scale);
+    scene.updateMatrixWorld(true);
+    const fitted = new THREE.Box3().setFromObject(scene);
+    const center = fitted.getCenter(new THREE.Vector3());
+    const x = 92;
+    const z = 248;
+    scene.position.set(x - center.x, terrainHeight(x, z) - fitted.min.y, z - center.z);
+    this.harbourRoot.add(scene);
+  }
+
+  private applyRockGltf(variants: THREE.Group[]) {
+    const doomed: THREE.Object3D[] = [];
+    for (const child of this.group.children) {
+      const mesh = child as THREE.Mesh;
+      if (mesh.isMesh && mesh.geometry?.type === 'IcosahedronGeometry') doomed.push(child);
+    }
+    for (const rock of doomed) this.group.remove(rock);
+
+    const rand = mulberry32(4242);
+    const placements: { x: number; y: number; z: number; s: number; ry: number; v: number }[] = [];
+    for (let i = 0; i < 900 && placements.length < 70; i++) {
+      const x = -90 + rand() * 200;
+      const z = 120 + rand() * 160;
+      const h = terrainHeight(x, z);
+      if (h < -0.35 || h > 2.4) continue;
+      const [rx] = riverPoint(0.0);
+      const distMouth = Math.hypot(x - rx, z - 150);
+      if (distMouth > 95 && Math.abs(x - 55) > 50) continue;
+      placements.push({
+        x, y: h - 0.08, z,
+        s: 0.55 + rand() * 0.9,
+        ry: rand() * Math.PI * 2,
+        v: placements.length % variants.length,
+      });
+    }
+
+    const dummy = new THREE.Object3D();
+    for (let v = 0; v < variants.length; v++) {
+      const source = variants[v];
+      source.updateMatrixWorld(true);
+      const bucket = placements.filter((p) => p.v === v);
+      if (!bucket.length) continue;
+      source.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, bucket.length);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        const local = mesh.matrixWorld.clone();
+        const placed = new THREE.Matrix4();
+        for (let i = 0; i < bucket.length; i++) {
+          const p = bucket[i];
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, p.ry, 0);
+          dummy.scale.setScalar(p.s);
+          dummy.updateMatrix();
+          placed.multiplyMatrices(dummy.matrix, local);
+          inst.setMatrixAt(i, placed);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        this.group.add(inst);
+      });
+    }
   }
 
   private clearGroup(g: THREE.Object3D) {
