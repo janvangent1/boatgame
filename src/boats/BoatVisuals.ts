@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { BoatSpec } from './BoatSpec';
+import { cloneLoadedBoatModel } from './BoatModels';
+
+export { preloadBoatModels, preloadEnvModels, getEnvModel } from './BoatModels';
 
 /**
  * Procedural boat models with clearcoat paint materials.
@@ -889,6 +892,11 @@ export const FUNNEL_TOPS: Partial<Record<BoatSpec['id'], THREE.Vector3[]>> = {
 };
 
 export function buildBoatModel(spec: BoatSpec): THREE.Group {
+  const loaded = cloneLoadedBoatModel(spec);
+  if (loaded) {
+    loaded.traverse((o) => { o.castShadow = true; o.receiveShadow = true; });
+    return loaded;
+  }
   switch (spec.id) {
     case 'speedboat':     return buildSpeedboat(spec);
     case 'jetski':        return buildJetski(spec);

@@ -9,3 +9,6 @@ verify-out/
 build/
 __pycache__/
 *-tmp.mjs
+
+# raw CC0 downloads and fit previews (not game assets)
+assets-bron/
