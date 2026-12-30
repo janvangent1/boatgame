@@ -887,8 +887,8 @@ function buildContainership(spec: BoatSpec): THREE.Group {
 
 /** Local-space funnel-top positions for boats that emit smoke, keyed by boat id. */
 export const FUNNEL_TOPS: Partial<Record<BoatSpec['id'], THREE.Vector3[]>> = {
-  cruiseship: [new THREE.Vector3(0, 7.60, 1.0), new THREE.Vector3(0, 7.60, 3.6)],
-  containership: [new THREE.Vector3(CONTAINERSHIP_FUNNEL.x, CONTAINERSHIP_FUNNEL.y + 1.05, CONTAINERSHIP_FUNNEL.z)],
+  cruiseship: [new THREE.Vector3(0, 5.30, 2.38), new THREE.Vector3(0, 5.30, 2.78)],
+  containership: [new THREE.Vector3(0.01, 5.99, 4.68), new THREE.Vector3(0.01, 5.99, 5.08)],
 };
 
 export function buildBoatModel(spec: BoatSpec): THREE.Group {

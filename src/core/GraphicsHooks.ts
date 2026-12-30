@@ -30,12 +30,12 @@ async function tryImport<T>(path: string): Promise<T | null> {
 
 /** Call once after the renderer exists. Safe if graphics files are missing. */
 export async function tryInitGraphicsQuality(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
+  _renderer: THREE.WebGLRenderer,
+  _scene: THREE.Scene,
 ): Promise<void> {
-  const quality = await tryImport<GraphicsQualityApi>('../render/Quality.ts')
-    ?? await tryImport<GraphicsQualityApi>('../render/Quality');
-  quality?.applyQuality?.(renderer, scene, 'default');
+  // quality.ts is already driven by createGraphics(). A Windows path lookup of
+  // Quality.ts resolves to that same file, whose applyQuality() needs the post
+  // stack rather than the scene, so this hook stays a no-op.
 }
 
 /** Call whenever weather changes. Graphics may replace fog/light; gameplay still sets a baseline. */

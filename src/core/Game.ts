@@ -19,6 +19,7 @@ import { GameAudio, BoatEngineType } from '../audio/Audio';
 import { Particles } from '../fx/Particles';
 import { GhostRecorder, GhostPlayer } from './GhostSystem';
 import { buildBoatModel, FUNNEL_TOPS } from '../boats/BoatVisuals';
+import { createGraphics, type Graphics } from '../render/Graphics';
 import { PowerUpSystem, PowerUpKind, makePowerRacePickups } from './PowerUpSystem';
 import { TreasureSystem } from './TreasureSystem';
 import { FunnelSmoke } from '../fx/CruiseSmoke';
@@ -29,7 +30,7 @@ import { DriveAssists } from '../boats/Boat';
 import { RaceProgress } from './RaceProgress';
 import { weatherById, weatherWaveScale, type WeatherId } from '../game/Weather';
 import { loadSettings, patchSettings, type GameSettings } from '../game/Settings';
-import { tryApplyWeatherLook, tryInitGraphicsQuality } from './GraphicsHooks';
+import { tryApplyWeatherLook } from './GraphicsHooks';
 import { RainFx } from './RainFx';
 import { ReplayRecorder, ReplayPlayer } from './ReplaySystem';
 import { t } from '../i18n';
@@ -136,6 +137,7 @@ export class Game {
   private gui: { destroy(): void } | null = null;
   private post!: PostProcess;
   private post2!: PostProcess;
+  private gfx: Graphics | null = null;
 
   private ghostRecorder = new GhostRecorder();
   private ghostPlayer = new GhostPlayer();
@@ -210,6 +212,18 @@ export class Game {
 
     this.post = new PostProcess(this.renderer, this.scene, this.cam.camera);
     this.post2 = new PostProcess(this.renderer, this.scene, this.cam2.camera);
+    this.gfx = createGraphics({
+      renderer: this.renderer,
+      scene: this.scene,
+      camera: this.cam.camera,
+      ocean: this.ocean,
+      sunLight: this.sunLight,
+      post: this.post,
+      post2: this.post2,
+      waves: this.waves,
+      particles: this.particles,
+    });
+    this.sky = this.gfx.sky;
 
     this.input.attachTouch(this.touch);
     this.ui.onAction = (screen, action) => this.handleAction(screen, action);
@@ -266,10 +280,9 @@ export class Game {
     };
   }
 
-  /** Optional graphics/quality hook after the renderer exists. Safe if those files are absent. */
+  /** Graphics are created with the renderer; re-apply weather so it wins over the daylight look. */
   async finishBoot() {
-    await tryInitGraphicsQuality(this.renderer, this.scene);
-    await tryApplyWeatherLook(this.scene, weatherById(this.weatherId));
+    this.applyWeather();
   }
 
   start() {
@@ -292,6 +305,21 @@ export class Game {
     this.difficulty = DIFFICULTIES.find((d) => d.id === s.difficulty) ?? this.difficulty;
     this.applyWeather();
     this.touch.setLabels(t('touchCatch'), t('touchHorn'), t('touchCam'));
+  }
+
+  private funnelTopsFor(model: THREE.Object3D, id: BoatSpec['id']): THREE.Vector3[] | null {
+    const named: THREE.Vector3[] = [];
+    model.updateMatrixWorld(true);
+    for (const name of ['funnel_0', 'funnel_1']) {
+      const node = model.getObjectByName(name);
+      if (!node) continue;
+      const local = new THREE.Vector3();
+      node.getWorldPosition(local);
+      model.worldToLocal(local);
+      named.push(local);
+    }
+    if (named.length) return named;
+    return FUNNEL_TOPS[id] ?? null;
   }
 
   private applyWeather() {
@@ -430,11 +458,6 @@ export class Game {
     this.cam.setMode(this.cameraMode);
     this.funnelSmoke?.dispose();
     this.funnelSmoke = null;
-    const funnelTops = FUNNEL_TOPS[this.boatSpec.id];
-    if (funnelTops) {
-      this.funnelSmoke = new FunnelSmoke(funnelTops);
-      this.scene.add(this.funnelSmoke.group);
-    }
     this.applyWeather();
     this.baseSeaScale = weatherWaveScale(weatherById(this.weatherId), this.difficulty.seaScale, this.difficulty.id === 'easy');
     this.waves.amplitudeScale = this.baseSeaScale;
@@ -459,6 +482,11 @@ export class Game {
       new THREE.Vector3(SPAWN.x, spawnY, SPAWN.z), SPAWN.heading
     );
     this.scene.add(this.boat.model);
+    const funnelTops = this.funnelTopsFor(this.boat.model, this.boatSpec.id);
+    if (funnelTops) {
+      this.funnelSmoke = new FunnelSmoke(funnelTops);
+      this.scene.add(this.funnelSmoke.group);
+    }
     this.objectives.setCourse(this.mode.objectives, this.difficulty.guidance, this.boatSpec.cameraScale);
 
     for (const r of this.aiRacers) r.boat.dispose();
@@ -712,7 +740,8 @@ export class Game {
 
     this.particles.update(dt);
     this.rain.update(dt, this.cam.camera);
-    this.ocean.update(this.cam.camera);
+    if (this.gfx) this.gfx.update(dt, this.cam.camera, this.boat, this.boat2);
+    else this.ocean.update(this.cam.camera);
 
     const focus = this.boat && this.boat2
       ? this.boat.model.position.clone().add(this.boat2.model.position).multiplyScalar(0.5)
