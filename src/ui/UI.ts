@@ -4,10 +4,17 @@ import { ALL_BOATS, BoatSpec } from '../boats/BoatSpec';
 import { LocalLeaderboard, ScoreEntry } from '../game/Leaderboard';
 import { InputState } from '../input/Input';
 import { terrainHeight, WORLD_HALF } from '../world/Terrain';
+import { WEATHERS, type WeatherId } from '../game/Weather';
+import { CAMERA_MODES, type CameraMode } from '../core/ChaseCamera';
+import {
+  t, setLang, getLang, LANGS, modeName, modeDesc, diffName, diffDesc, boatName, boatDesc,
+  type Lang,
+} from '../i18n';
+import { loadSettings, patchSettings, type GameSettings } from '../game/Settings';
 
 export type ScreenName =
-  | 'title' | 'mode' | 'players' | 'difficulty' | 'boat' | 'howto'
-  | 'leaderboard' | 'hud' | 'pause' | 'results' | 'none';
+  | 'title' | 'mode' | 'players' | 'difficulty' | 'weather' | 'boat' | 'howto'
+  | 'leaderboard' | 'settings' | 'learn' | 'hud' | 'pause' | 'results' | 'none';
 
 interface MenuItem {
   el: HTMLElement;
@@ -24,7 +31,6 @@ class Menu {
     this.items.push({ el, action });
   }
 
-  /** Show/hide one item without disturbing indices — hidden items are skipped by move() and mouse hover. */
   setVisible(action: string, visible: boolean) {
     const it = this.items.find((i) => i.action === action);
     it?.el.classList.toggle('menu-item-hidden', !visible);
@@ -35,6 +41,7 @@ class Menu {
     if (i < 0 || i >= this.items.length) return;
     this.index = i;
     this.items.forEach((it, j) => it.el.classList.toggle('selected', j === i));
+    this.items[i]?.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   move(delta: number) {
@@ -55,59 +62,85 @@ export class UI {
   leaderboard = new LocalLeaderboard();
   onAction: ((screen: ScreenName, action: string, data?: unknown) => void) | null = null;
   onSound: ((s: 'click' | 'select' | 'back') => void) | null = null;
-  /** Called when the player submits a new topscore — use to save a ghost recording */
   onScoreSubmitted: ((modeId: string, diffId: string) => void) | null = null;
+  onSettingsChanged: ((s: GameSettings) => void) | null = null;
 
   private screens = new Map<ScreenName, HTMLElement>();
   private menus = new Map<ScreenName, Menu>();
   current: ScreenName = 'none';
+  settings: GameSettings = loadSettings();
 
-  // HUD elements
   private hudSpeed!: HTMLElement;
   private hudTimer!: HTMLElement;
   private hudScore!: HTMLElement;
   private hudObjective!: HTMLElement;
+  private hudPos!: HTMLElement;
   private hudMessage!: HTMLElement;
   private hudPowerup!: HTMLElement;
+  private hudTip!: HTMLElement;
+  private hudCompass!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCanvas2!: HTMLCanvasElement;
   private minimapBg: HTMLCanvasElement | null = null;
   private hudSplitRank1!: HTMLElement;
   private hudSplitRank2!: HTMLElement;
   private messageTimer = 0;
+  private learnStep = 0;
 
-  // results / name entry
   private nameLetters = [0, 0, 0];
   private nameSlot = 0;
   private enteringName = false;
   private resultsData: { mode: GameMode; diff: Difficulty; boat: BoatSpec; score: number; timeMs: number } | null = null;
   private lbModeIdx = 1;
   private lbDiffIdx = 0;
+  private boatHeaderEl!: HTMLElement;
+  private hudSpeed2!: HTMLElement;
 
   constructor() {
-    this.buildTitle();
-    this.buildListScreen('mode', 'Choose a Game', MODES.map((m) => ({
-      action: m.id, label: `${m.emoji} ${m.name}`, desc: m.description,
-    })), true);
-    this.buildListScreen('players', 'How Many Racers?', [
-      { action: '1p', label: '🧍 1 Player', desc: 'Race the AI fleet solo.' },
-      { action: '2p', label: '🧍🧍 2 Players — Split Screen', desc: 'Player 1: keyboard · Player 2: gamepad, on this PC.' },
-    ], true);
-    this.buildListScreen('difficulty', 'Choose Difficulty', DIFFICULTIES.map((d) => ({
-      action: d.id, label: `${d.emoji} ${d.name}`, desc: d.description,
-    })), true);
-    this.buildBoatSelect();
-    this.buildHowTo();
-    this.buildLeaderboard();
-    this.buildHud();
-    this.buildPause();
-    this.buildResults();
-
+    setLang(this.settings.language);
+    this.buildAll();
     const saved = localStorage.getItem('bootspel/name') ?? 'AAA';
     this.nameLetters = [...saved.padEnd(3)].slice(0, 3).map((c) => Math.max(0, LETTERS.indexOf(c)));
   }
 
-  // ---------------------------------------------------------------- builders
+  applyLanguage(lang: Lang) {
+    setLang(lang);
+    this.settings = patchSettings({ language: lang });
+    const keep = this.current;
+    for (const el of this.screens.values()) el.remove();
+    this.screens.clear();
+    this.menus.clear();
+    this.buildAll();
+    if (keep !== 'none') this.show(keep);
+    this.onSettingsChanged?.(this.settings);
+  }
+
+  private buildAll() {
+    this.buildTitle();
+    this.buildListScreen('mode', t('chooseGame'), MODES.map((m) => ({
+      action: m.id, label: `${m.emoji} ${modeName(m.id)}`, desc: modeDesc(m.id),
+    })), true);
+    this.buildListScreen('players', t('howMany'), [
+      { action: '1p', label: t('onePlayer'), desc: t('onePlayerDesc') },
+      { action: '2p', label: t('twoPlayers'), desc: t('twoPlayersDesc') },
+    ], true);
+    this.buildListScreen('difficulty', t('chooseDifficulty'), DIFFICULTIES.map((d) => ({
+      action: d.id, label: `${d.emoji} ${diffName(d.id)}`, desc: diffDesc(d.id),
+    })), true);
+    this.buildListScreen('weather', t('chooseWeather'), WEATHERS.map((w) => ({
+      action: w.id,
+      label: `${w.emoji} ${t(`weather${cap(w.id)}` as 'weatherCalm')}`,
+      desc: t(`weather${cap(w.id)}Desc` as 'weatherCalmDesc'),
+    })), true);
+    this.buildBoatSelect();
+    this.buildHowTo();
+    this.buildLeaderboard();
+    this.buildSettings();
+    this.buildLearn();
+    this.buildHud();
+    this.buildPause();
+    this.buildResults();
+  }
 
   private makeScreen(name: ScreenName): HTMLElement {
     const el = document.createElement('div');
@@ -121,13 +154,16 @@ export class UI {
   private buildTitle() {
     const el = this.makeScreen('title');
     el.innerHTML = `
-      <h1 class="title">⚓ BOOTSPEL</h1>
-      <div class="subtitle">Boat Adventure on the Open Sea</div>
+      <h1 class="title">⚓ ${t('title')}</h1>
+      <div class="subtitle">${t('subtitle')}</div>
     `;
     const menu = new Menu();
     const panel = document.createElement('div');
     panel.className = 'panel';
-    for (const [action, label] of [['play', '▶ Play'], ['leaderboard', '🏆 Top Scores'], ['howto', '❓ How to Play']]) {
+    for (const [action, label] of [
+      ['play', t('play')], ['learn', t('learn')], ['leaderboard', t('topScores')],
+      ['howto', t('howTo')], ['settings', t('settings')],
+    ] as const) {
       const item = document.createElement('div');
       item.className = 'menu-item';
       item.textContent = label;
@@ -136,9 +172,20 @@ export class UI {
       panel.appendChild(item);
     }
     el.appendChild(panel);
+    const langs = document.createElement('div');
+    langs.className = 'lang-switch';
+    for (const L of LANGS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = t(L.labelKey);
+      b.classList.toggle('selected', getLang() === L.id);
+      b.addEventListener('click', () => this.applyLanguage(L.id));
+      langs.appendChild(b);
+    }
+    el.appendChild(langs);
     const hint = document.createElement('div');
     hint.className = 'hint';
-    hint.textContent = '🎮 D-pad / sticks to navigate · A to select · B to go back';
+    hint.textContent = t('padHint');
     el.appendChild(hint);
     menu.select(0);
     this.menus.set('title', menu);
@@ -169,12 +216,10 @@ export class UI {
     this.menus.set(name, menu);
   }
 
-  private boatHeaderEl!: HTMLElement;
-
   private buildBoatSelect() {
     const el = this.makeScreen('boat');
     const h = document.createElement('h2');
-    h.textContent = 'Choose Your Boat';
+    h.textContent = t('chooseBoat');
     el.appendChild(h);
     this.boatHeaderEl = h;
     const cards = document.createElement('div');
@@ -186,13 +231,13 @@ export class UI {
       card.className = 'card';
       card.innerHTML = `
         <div class="emoji">${b.emoji}</div>
-        <h3>${b.name}</h3>
+        <h3>${boatName(b.id)}</h3>
         <div class="stats">
-          Speed<div class="bar"><div style="width:${b.stats.speed * 100}%"></div></div>
-          Handling<div class="bar"><div style="width:${b.stats.handling * 100}%"></div></div>
-          Stability<div class="bar"><div style="width:${b.stats.stability * 100}%"></div></div>
+          ${t('speedStat')}<div class="bar"><div style="width:${b.stats.speed * 100}%"></div></div>
+          ${t('handlingStat')}<div class="bar"><div style="width:${b.stats.handling * 100}%"></div></div>
+          ${t('stabilityStat')}<div class="bar"><div style="width:${b.stats.stability * 100}%"></div></div>
         </div>
-        <div class="hint">${b.description}</div>
+        <div class="hint">${boatDesc(b.id)}</div>
       `;
       card.addEventListener('click', () => this.onAction?.('boat', b.id));
       menu.add(card, b.id, () => this.onSound?.('click'));
@@ -207,17 +252,9 @@ export class UI {
     const el = this.makeScreen('howto');
     el.innerHTML = `
       <div class="panel" style="max-width:640px">
-        <h2>How to Play</h2>
-        <div style="font-size:18px; line-height:2; text-align:left">
-          🎮 <b>Gamepad:</b> RT = gas · LT = brake/reverse · Left stick = steer<br>
-          &nbsp;&nbsp;&nbsp;&nbsp;Right stick = camera · Y = flip boat upright · X = horn · Start = pause<br>
-          ⌨️ <b>Keyboard:</b> W/S = gas & reverse · A/D = steer · Q/E = camera<br>
-          &nbsp;&nbsp;&nbsp;&nbsp;R = flip upright · H = horn · Esc = pause<br><br>
-          🎯 Follow the golden light beam to the next goal.<br>
-          🚤 The jetski only steers while you give it gas!<br>
-          🌊 On Realistic, big waves can flip you over — careful in the turns.
-        </div>
-        <div class="menu-item selected" id="howto-back">Back</div>
+        <h2>${t('howtoTitle')}</h2>
+        <div style="font-size:16px; line-height:1.7; text-align:left; white-space:pre-wrap">${t('howtoBody')}</div>
+        <div class="menu-item selected" id="howto-back">${t('back')}</div>
       </div>
     `;
     const menu = new Menu();
@@ -231,36 +268,147 @@ export class UI {
   private buildLeaderboard() {
     const el = this.makeScreen('leaderboard');
     el.innerHTML = `
-      <div class="panel" style="min-width:560px">
-        <h2>🏆 Top Scores</h2>
+      <div class="panel" style="min-width:min(560px,92vw)">
+        <h2>${t('topScores')}</h2>
         <div style="font-size:22px" id="lb-mode">mode</div>
         <div style="font-size:17px; opacity:.8" id="lb-diff">difficulty</div>
         <div id="lb-table"></div>
-        <div class="hint">◀ ▶ change game · ▲ ▼ change difficulty · B back</div>
+        <div class="hint">${t('lbHint')}</div>
       </div>
     `;
     this.menus.set('leaderboard', new Menu());
   }
 
-  private hudSpeed2!: HTMLElement;
+  private buildSettings() {
+    const el = this.makeScreen('settings');
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.innerHTML = `<h2>${t('settingsTitle')}</h2>`;
+    const menu = new Menu();
+    const rows: { action: string; label: string; value: () => string }[] = [
+      { action: 'language', label: t('language'), value: () => t(LANGS.find((l) => l.id === this.settings.language)!.labelKey) },
+      { action: 'difficulty', label: t('difficulty'), value: () => diffName(this.settings.difficulty) },
+      { action: 'weather', label: t('weather'), value: () => t(`weather${cap(this.settings.weather)}` as 'weatherCalm') },
+      { action: 'camera', label: t('camera'), value: () => t(this.settings.camera === 'lookback' ? 'camLookback' : this.settings.camera === 'far' ? 'camFar' : 'camChase') },
+      { action: 'back', label: t('back'), value: () => '' },
+    ];
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = row.action === 'back' ? 'menu-item' : 'settings-row';
+      item.dataset.action = row.action;
+      const refresh = () => {
+        if (row.action === 'back') item.textContent = t('back');
+        else item.innerHTML = `<span>${row.label}</span><span class="val">${row.value()}</span>`;
+      };
+      refresh();
+      item.addEventListener('click', () => this.onAction?.('settings', row.action));
+      menu.add(item, row.action, () => this.onSound?.('click'));
+      panel.appendChild(item);
+    }
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = t('settingsHint');
+    panel.appendChild(hint);
+    el.appendChild(panel);
+    menu.select(0);
+    this.menus.set('settings', menu);
+  }
+
+  cycleSetting(action: string, dir: number) {
+    if (action === 'language') {
+      const i = LANGS.findIndex((l) => l.id === this.settings.language);
+      const lang = LANGS[(i + dir + LANGS.length) % LANGS.length].id;
+      this.applyLanguage(lang);
+      this.show('settings');
+      return;
+    }
+    if (action === 'difficulty') {
+      const ids = DIFFICULTIES.map((d) => d.id);
+      const i = ids.indexOf(this.settings.difficulty);
+      this.settings = patchSettings({ difficulty: ids[(i + dir + ids.length) % ids.length] });
+    } else if (action === 'weather') {
+      const ids = WEATHERS.map((w) => w.id);
+      const i = ids.indexOf(this.settings.weather);
+      this.settings = patchSettings({ weather: ids[(i + dir + ids.length) % ids.length] });
+    } else if (action === 'camera') {
+      const i = CAMERA_MODES.indexOf(this.settings.camera);
+      this.settings = patchSettings({ camera: CAMERA_MODES[(i + dir + CAMERA_MODES.length) % CAMERA_MODES.length] });
+    }
+    this.refreshSettingsRows();
+    this.onSettingsChanged?.(this.settings);
+  }
+
+  private refreshSettingsRows() {
+    const el = this.screens.get('settings');
+    if (!el) return;
+    const set = (action: string, label: string, value: string) => {
+      const row = el.querySelector(`[data-action="${action}"]`) as HTMLElement | null;
+      if (row) row.innerHTML = `<span>${label}</span><span class="val">${value}</span>`;
+    };
+    set('language', t('language'), t(LANGS.find((l) => l.id === this.settings.language)!.labelKey));
+    set('difficulty', t('difficulty'), diffName(this.settings.difficulty));
+    set('weather', t('weather'), t(`weather${cap(this.settings.weather)}` as 'weatherCalm'));
+    set('camera', t('camera'), t(this.settings.camera === 'lookback' ? 'camLookback' : this.settings.camera === 'far' ? 'camFar' : 'camChase'));
+  }
+
+  private buildLearn() {
+    const el = this.makeScreen('learn');
+    el.innerHTML = `
+      <div class="panel" id="learn-panel">
+        <h2>${t('learnTitle')}</h2>
+        <div id="learn-step"></div>
+        <div class="hint" id="learn-progress"></div>
+        <div class="menu-item" id="learn-next">${t('learnNext')}</div>
+        <div class="menu-item" id="learn-skip">${t('learnSkip')}</div>
+      </div>
+    `;
+    const menu = new Menu();
+    const next = el.querySelector('#learn-next') as HTMLElement;
+    const skip = el.querySelector('#learn-skip') as HTMLElement;
+    next.addEventListener('click', () => this.onAction?.('learn', 'next'));
+    skip.addEventListener('click', () => this.onAction?.('learn', 'skip'));
+    menu.add(next, 'next');
+    menu.add(skip, 'skip');
+    menu.select(0);
+    this.menus.set('learn', menu);
+    this.renderLearn();
+  }
+
+  setLearnStep(step: number) {
+    this.learnStep = step;
+    this.renderLearn();
+  }
+
+  private renderLearn() {
+    const el = this.screens.get('learn');
+    if (!el) return;
+    const keys = ['learn1', 'learn2', 'learn3', 'learn4', 'learn5'] as const;
+    const i = Math.max(0, Math.min(keys.length - 1, this.learnStep));
+    (el.querySelector('#learn-step') as HTMLElement).textContent = t(keys[i]);
+    (el.querySelector('#learn-progress') as HTMLElement).textContent = `${i + 1} / ${keys.length}`;
+    (el.querySelector('#learn-next') as HTMLElement).textContent = i === keys.length - 1 ? t('learnDone') : t('learnNext');
+  }
 
   private buildHud() {
     const el = this.makeScreen('hud');
     el.id = 'hud';
     el.innerHTML = `
-      <div class="hud-box" id="hud-speed">0<small> km/h</small></div>
-      <div class="hud-box" id="hud-speed2">0<small> km/h</small></div>
-      <div class="hud-box" id="hud-timer">0:00</div>
-      <div class="hud-box" id="hud-score">0</div>
-      <div class="hud-box" id="hud-objective"></div>
+      <div class="hud-box" id="hud-speed"><span class="hud-v">0</span><small> ${t('hudKmh')}</small><span class="hud-k">${t('hudSpeed')}</span></div>
+      <div class="hud-box" id="hud-speed2"><span class="hud-v">0</span><small> ${t('hudKmh')}</small><span class="hud-k">${t('hudSpeed')}</span></div>
+      <div class="hud-box" id="hud-timer"><span class="hud-k">${t('hudTime')}</span><span class="hud-v">0:00</span></div>
+      <div class="hud-box" id="hud-score"><span class="hud-k">${t('hudScore')}</span><span class="hud-v">0</span></div>
+      <div class="hud-box" id="hud-pos"><span class="hud-k">${t('hudPosition')}</span><span class="hud-v">—</span></div>
+      <div class="hud-box" id="hud-objective"><span class="hud-k">${t('hudObjective')}</span><span class="hud-v"></span></div>
+      <div id="hud-compass"><div id="hud-compass-text"></div><div class="heat"><div id="hud-heat"></div></div></div>
+      <div id="hud-tip"></div>
       <div id="hud-powerup" class="hud-box" style="display:none;right:20px;bottom:80px;min-width:170px;text-align:center;padding:10px 16px;"></div>
       <div id="hud-split-labels">
         <div class="hud-split-label" id="hud-split-p1">
-          <div>🧑 Keyboard</div>
+          <div>${t('keyboard')}</div>
           <div class="hud-split-rank" id="hud-split-rank1"></div>
         </div>
         <div class="hud-split-label" id="hud-split-p2">
-          <div>🎮 Gamepad</div>
+          <div>${t('gamepad')}</div>
           <div class="hud-split-rank" id="hud-split-rank2"></div>
         </div>
       </div>
@@ -274,41 +422,44 @@ export class UI {
     this.hudTimer = el.querySelector('#hud-timer')!;
     this.hudScore = el.querySelector('#hud-score')!;
     this.hudObjective = el.querySelector('#hud-objective')!;
+    this.hudPos = el.querySelector('#hud-pos')!;
     this.hudPowerup = el.querySelector('#hud-powerup')!;
     this.hudMessage = el.querySelector('#hud-message')!;
+    this.hudTip = el.querySelector('#hud-tip')!;
+    this.hudCompass = el.querySelector('#hud-compass')!;
     this.minimapCanvas = el.querySelector('#minimap')!;
     this.minimapCanvas2 = el.querySelector('#minimap2')!;
     this.hudSplitRank1 = el.querySelector('#hud-split-rank1')!;
     this.hudSplitRank2 = el.querySelector('#hud-split-rank2')!;
   }
 
-  /** Toggle the 2-player split-screen HUD layout — two speedos + one minimap + one live rank per player, no shared score/objective text. */
   setSplitMode(active: boolean) {
     this.screens.get('hud')!.classList.toggle('split', active);
   }
 
-  /** Mirror the split HUD (speedos, labels, minimaps) across the divider — player 1 (keyboard) renders on the right instead of the left. */
   setSplitSwapped(swapped: boolean) {
     this.screens.get('hud')!.classList.toggle('swapped', swapped);
   }
 
-  /** Live race standing text (e.g. "🥈2nd/8 · 150 pts") for each split-screen player. */
   updateSplitStanding(p1Text: string, p2Text: string) {
     this.hudSplitRank1.textContent = p1Text;
     this.hudSplitRank2.textContent = p2Text;
   }
 
   updateHud2(speedKmh: number) {
-    this.hudSpeed2.innerHTML = `${Math.round(speedKmh)}<small> km/h</small>`;
+    const v = this.hudSpeed2.querySelector('.hud-v');
+    if (v) v.textContent = `${Math.round(speedKmh)}`;
   }
 
   private buildPause() {
     const el = this.makeScreen('pause');
     const panel = document.createElement('div');
     panel.className = 'panel';
-    panel.innerHTML = '<h2>⏸ Paused</h2>';
+    panel.innerHTML = `<h2>${t('paused')}</h2>`;
     const menu = new Menu();
-    for (const [action, label] of [['resume', '▶ Continue'], ['swap', '🔀 Swap Sides'], ['restart', '🔄 Restart'], ['quit', '🏠 Main Menu']]) {
+    for (const [action, label] of [
+      ['resume', t('continue')], ['swap', t('swapSides')], ['restart', t('restart')], ['quit', t('mainMenu')],
+    ] as const) {
       const item = document.createElement('div');
       item.className = 'menu-item';
       item.textContent = label;
@@ -318,11 +469,10 @@ export class UI {
     }
     el.appendChild(panel);
     menu.select(0);
-    menu.setVisible('swap', false); // only meaningful in split-screen — Game shows/hides it per playerCount before each pause
+    menu.setVisible('swap', false);
     this.menus.set('pause', menu);
   }
 
-  /** Only split-screen races can swap sides — call before showing the pause screen. */
   setPauseSwapVisible(visible: boolean) {
     this.menus.get('pause')!.setVisible('swap', visible);
   }
@@ -330,23 +480,23 @@ export class UI {
   private buildResults() {
     const el = this.makeScreen('results');
     el.innerHTML = `
-      <div class="panel" style="min-width:560px">
-        <h2 id="res-title">🏁 Finished!</h2>
+      <div class="panel" style="min-width:min(560px,92vw)">
+        <h2 id="res-title">${t('finished')}</h2>
         <div style="font-size:26px" id="res-score"></div>
         <div style="font-size:17px; opacity:.85" id="res-detail"></div>
         <div id="res-name-section" class="hidden" style="display:flex;flex-direction:column;align-items:center;gap:10px">
-          <div style="font-size:19px">New top score! Enter your name:</div>
+          <div style="font-size:19px">${t('newTopScore')}</div>
           <div class="name-entry" id="res-name"></div>
-          <div class="hint">▲ ▼ change letter · ◀ ▶ move · A confirm</div>
+          <div class="hint">${t('nameHint')}</div>
         </div>
         <div id="res-table"></div>
-        <div id="res-buttons" style="display:flex;gap:16px"></div>
+        <div id="res-buttons" style="display:flex;gap:16px;flex-wrap:wrap;justify-content:center"></div>
       </div>
     `;
     const menu = new Menu();
     menu.horizontal = true;
     const buttons = el.querySelector('#res-buttons')!;
-    for (const [action, label] of [['again', '🔄 Play Again'], ['quit', '🏠 Main Menu']]) {
+    for (const [action, label] of [['again', t('playAgain')], ['quit', t('mainMenu')]] as const) {
       const item = document.createElement('div');
       item.className = 'menu-item';
       item.style.minWidth = '200px';
@@ -359,21 +509,28 @@ export class UI {
     this.menus.set('results', menu);
   }
 
-  /** Update the boat-select screen's title, e.g. to distinguish Player 1's pick from Player 2's. */
   setBoatHeader(text: string) {
     this.boatHeaderEl.textContent = text;
   }
-
-  // ---------------------------------------------------------------- behavior
 
   show(name: ScreenName) {
     for (const [n, el] of this.screens) el.classList.toggle('hidden', n !== name);
     this.current = name;
     this.menus.get(name)?.select(0);
     if (name === 'leaderboard') this.renderLeaderboard();
+    if (name === 'learn') this.renderLearn();
+    if (name === 'settings') this.refreshSettingsRows();
+    if (name === 'difficulty') this.selectSaved('difficulty', this.settings.difficulty);
+    if (name === 'weather') this.selectSaved('weather', this.settings.weather);
   }
 
-  /** route nav/confirm input to the active screen; call once per frame */
+  private selectSaved(screen: ScreenName, action: string) {
+    const menu = this.menus.get(screen);
+    if (!menu) return;
+    const i = menu.items.findIndex((it) => it.action === action);
+    if (i >= 0) menu.select(i);
+  }
+
   handleInput(s: InputState) {
     const name = this.current;
     if (name === 'none' || name === 'hud') return;
@@ -384,6 +541,19 @@ export class UI {
       if (s.navUp) { this.lbDiffIdx = (this.lbDiffIdx + DIFFICULTIES.length - 1) % DIFFICULTIES.length; this.renderLeaderboard(); this.onSound?.('click'); }
       if (s.navDown) { this.lbDiffIdx = (this.lbDiffIdx + 1) % DIFFICULTIES.length; this.renderLeaderboard(); this.onSound?.('click'); }
       if (s.back || s.confirm) { this.onAction?.('leaderboard', 'back'); }
+      return;
+    }
+
+    if (name === 'settings') {
+      const menu = this.menus.get('settings')!;
+      if (s.navUp) { menu.move(-1); this.onSound?.('click'); }
+      if (s.navDown) { menu.move(1); this.onSound?.('click'); }
+      if (s.navLeft) { this.cycleSetting(menu.current, -1); this.onSound?.('click'); }
+      if (s.navRight || s.confirm) {
+        if (menu.current === 'back') { this.onAction?.('settings', 'back'); }
+        else { this.cycleSetting(menu.current, 1); this.onSound?.('click'); }
+      }
+      if (s.back) { this.onSound?.('back'); this.onAction?.('settings', 'back'); }
       return;
     }
 
@@ -415,17 +585,34 @@ export class UI {
     }
   }
 
-  // ---------------------------------------------------------------- HUD
-
-  updateHud(speedKmh: number, elapsedMs: number, score: number, objectiveText: string) {
-    this.hudSpeed.innerHTML = `${Math.round(speedKmh)}<small> km/h</small>`;
-    this.hudTimer.textContent = formatTime(elapsedMs);
-    this.hudScore.textContent = `${score}`;
-    this.hudObjective.textContent = objectiveText;
+  updateHud(speedKmh: number, elapsedMs: number, score: number, objectiveText: string, positionText = '—') {
+    const sv = this.hudSpeed.querySelector('.hud-v');
+    if (sv) sv.textContent = `${Math.round(speedKmh)}`;
+    const tv = this.hudTimer.querySelector('.hud-v');
+    if (tv) tv.textContent = formatTime(elapsedMs);
+    const sc = this.hudScore.querySelector('.hud-v');
+    if (sc) sc.textContent = `${score}`;
+    const ov = this.hudObjective.querySelector('.hud-v');
+    if (ov) ov.textContent = objectiveText;
+    const pv = this.hudPos.querySelector('.hud-v');
+    if (pv) pv.textContent = positionText;
     if (this.messageTimer > 0) {
       this.messageTimer -= 1 / 60;
       if (this.messageTimer <= 0) this.hudMessage.style.opacity = '0';
     }
+  }
+
+  setTip(text: string | null) {
+    this.hudTip.style.display = text ? 'block' : 'none';
+    this.hudTip.textContent = text ?? '';
+  }
+
+  setCompass(text: string | null, heat = 0) {
+    this.hudCompass.style.display = text ? 'block' : 'none';
+    const label = this.hudCompass.querySelector('#hud-compass-text');
+    if (label) label.textContent = text ?? '';
+    const bar = this.hudCompass.querySelector('#hud-heat') as HTMLElement | null;
+    if (bar) bar.style.width = `${Math.round(heat * 100)}%`;
   }
 
   flashMessage(text: string, seconds = 1.6) {
@@ -464,7 +651,6 @@ export class UI {
     this.drawMinimapInto(this.minimapCanvas, boatX, boatZ, boatHeading, objectives, aiMarkers);
   }
 
-  /** Split-screen player 2's own minimap — same rendering, own canvas and course progress. */
   drawMinimap2(
     boatX: number, boatZ: number, boatHeading: number,
     objectives: { x: number; z: number; done: boolean; current: boolean }[],
@@ -482,10 +668,9 @@ export class UI {
     const ctx = c.getContext('2d')!;
     if (!this.minimapBg) this.minimapBg = renderMinimapBg();
 
-    const scale = c.width / 2400; // map window = 2.4 km
+    const scale = c.width / 2400;
     ctx.clearRect(0, 0, c.width, c.height);
 
-    // terrain backdrop around the boat
     const bgScale = this.minimapBg.width / (WORLD_HALF * 2);
     const wx = (boatX + WORLD_HALF) * bgScale;
     const wz = (boatZ + WORLD_HALF) * bgScale;
@@ -499,7 +684,6 @@ export class UI {
 
     for (const o of objectives) {
       let [mx, my] = toMap(o.x, o.z);
-      // clamp to edge so far targets stay visible
       mx = Math.max(6, Math.min(c.width - 6, mx));
       my = Math.max(6, Math.min(c.height - 6, my));
       ctx.beginPath();
@@ -508,7 +692,6 @@ export class UI {
       ctx.fill();
     }
 
-    // AI opponent dot(s)
     for (const m of aiMarkers) {
       let [ax, ay] = toMap(m.x, m.z);
       ax = Math.max(6, Math.min(c.width - 6, ax));
@@ -519,7 +702,6 @@ export class UI {
       ctx.fill();
     }
 
-    // boat triangle
     ctx.save();
     ctx.translate(c.width / 2, c.height / 2);
     ctx.rotate(-boatHeading);
@@ -533,8 +715,6 @@ export class UI {
     ctx.restore();
   }
 
-  // ---------------------------------------------------------------- results
-
   showResults(
     mode: GameMode, diff: Difficulty, boat: BoatSpec, score: number, timeMs: number, finished: boolean,
     titleOverride?: string,
@@ -542,10 +722,11 @@ export class UI {
     this.resultsData = { mode, diff, boat, score, timeMs };
     const el = this.screens.get('results')!;
     (el.querySelector('#res-title') as HTMLElement).textContent =
-      titleOverride ?? (finished ? '🏁 Finished!' : '🚪 Run Ended');
-    (el.querySelector('#res-score') as HTMLElement).innerHTML = `Score: <b style="color:var(--accent)">${score}</b>`;
+      titleOverride ?? (finished ? t('finished') : t('runEnded'));
+    (el.querySelector('#res-score') as HTMLElement).innerHTML =
+      `${t('scoreLabel', { score: '' })}<b style="color:var(--accent)">${score}</b>`;
     (el.querySelector('#res-detail') as HTMLElement).textContent =
-      `${mode.emoji} ${mode.name} · ${diff.name} · ${boat.name} · time ${formatTime(timeMs)}`;
+      `${mode.emoji} ${modeName(mode.id)} · ${diffName(diff.id)} · ${boatName(boat.id)} · ${formatTime(timeMs)}`;
 
     const qualifies = finished && score > 0 && this.leaderboard.qualifies(mode.id, diff.id, score);
     this.enteringName = qualifies;
@@ -579,7 +760,7 @@ export class UI {
     localStorage.setItem('bootspel/name', name);
     const { mode, diff, boat, score, timeMs } = this.resultsData;
     const rank = this.leaderboard.submit(mode.id, diff.id, {
-      name, score, timeMs, boat: boat.name, date: new Date().toISOString().slice(0, 10),
+      name, score, timeMs, boat: boatName(boat.id), date: new Date().toISOString().slice(0, 10),
     });
     this.enteringName = false;
     this.onSound?.('select');
@@ -594,12 +775,12 @@ export class UI {
   private renderScoreTable(container: HTMLElement, modeId: string, diffId: string, highlightRank: number) {
     const entries = this.leaderboard.getTop(modeId, diffId);
     if (!entries.length) {
-      container.innerHTML = '<div class="hint">No scores yet — be the first!</div>';
+      container.innerHTML = `<div class="hint">${t('noScores')}</div>`;
       return;
     }
     container.innerHTML = `
       <table class="scores">
-        <tr><th>#</th><th>Name</th><th>Score</th><th>Time</th><th>Boat</th></tr>
+        <tr><th>${t('tableRank')}</th><th>${t('tableName')}</th><th>${t('tableScore')}</th><th>${t('tableTime')}</th><th>${t('tableBoat')}</th></tr>
         ${entries.map((e, i) => rowHtml(e, i, i === highlightRank)).join('')}
       </table>`;
   }
@@ -608,25 +789,36 @@ export class UI {
     const el = this.screens.get('leaderboard')!;
     const mode = MODES[this.lbModeIdx];
     const diff = DIFFICULTIES[this.lbDiffIdx];
-    (el.querySelector('#lb-mode') as HTMLElement).textContent = `◀ ${mode.emoji} ${mode.name} ▶`;
-    (el.querySelector('#lb-diff') as HTMLElement).textContent = `▲ ${diff.emoji} ${diff.name} ▼`;
+    (el.querySelector('#lb-mode') as HTMLElement).textContent = `◀ ${mode.emoji} ${modeName(mode.id)} ▶`;
+    (el.querySelector('#lb-diff') as HTMLElement).textContent = `▲ ${diff.emoji} ${diffName(diff.id)} ▼`;
     this.renderScoreTable(el.querySelector('#lb-table') as HTMLElement, mode.id, diff.id, -1);
   }
 
   setPadStatus(connected: boolean, name: string) {
     const el = document.getElementById('pad-status')!;
-    el.textContent = connected
-      ? `🎮 ${name.slice(0, 40)} connected`
-      : '🎮 No controller — keyboard: W/S throttle, A/D steer';
+    el.textContent = connected ? t('padConnected', { name: name.slice(0, 40) }) : t('padNone');
   }
 
-  /** Split-screen override: P1 is always keyboard, P2 needs a gamepad plugged in. */
   setPadStatusSplit(p2Connected: boolean) {
     const el = document.getElementById('pad-status')!;
-    el.textContent = p2Connected
-      ? '🧑 P1: keyboard · 🎮 P2: controller connected'
-      : '🧑 P1: keyboard · 🎮 P2: plug in a controller!';
+    el.textContent = p2Connected ? t('padSplitOn') : t('padSplitOff');
   }
+
+  rememberWeather(id: WeatherId) {
+    this.settings = patchSettings({ weather: id });
+  }
+
+  rememberDifficulty(id: GameSettings['difficulty']) {
+    this.settings = patchSettings({ difficulty: id });
+  }
+
+  rememberCamera(id: CameraMode) {
+    this.settings = patchSettings({ camera: id });
+  }
+}
+
+function cap(id: string) {
+  return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
 function rowHtml(e: ScoreEntry, i: number, me: boolean) {
@@ -640,7 +832,6 @@ function formatTime(ms: number) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-/** pre-rendered top-down terrain bitmap for the minimap */
 function renderMinimapBg(): HTMLCanvasElement {
   const N = 240;
   const c = document.createElement('canvas');

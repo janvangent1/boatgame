@@ -28,18 +28,35 @@ export class FishingSystem {
     }
   }
 
-  /** Returns true if this position caught a (still uncaught) fish. */
+  /** Returns true if this position caught a (still uncaught) fish. Drive-over (Easy / AI fallback). */
   checkCatch(pos: THREE.Vector3): boolean {
+    const hit = this.fishInRange(pos, CATCH_R2);
+    if (!hit) return false;
+    hit.caught = true;
+    hit.obj.visible = false;
+    return true;
+  }
+
+  fishInRange(pos: THREE.Vector3, r2 = CATCH_R2): Fish | null {
     for (const f of this.fish) {
       if (f.caught) continue;
       const dx = pos.x - f.x, dz = pos.z - f.z;
-      if (dx * dx + dz * dz < CATCH_R2) {
-        f.caught = true;
-        f.obj.visible = false;
-        return true;
-      }
+      if (dx * dx + dz * dz < r2) return f;
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * Normal / Realistic: boat must be slow and the player must hold catch.
+   * Returns true when a fish is hauled aboard.
+   */
+  tryHaul(pos: THREE.Vector3, speedKmh: number, holding: boolean, maxSpeedKmh = 16): boolean {
+    if (!holding || speedKmh > maxSpeedKmh) return false;
+    return this.checkCatch(pos);
+  }
+
+  nearFish(pos: THREE.Vector3, radius = 16): boolean {
+    return this.fishInRange(pos, radius * radius) !== null;
   }
 
   /** Nearest uncaught fish to (x,z), or null if the pool is empty — used by AI fishers. */
